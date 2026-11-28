@@ -3,7 +3,7 @@
 Working notes for picking this project back up. Covers what exists, why it's
 built the way it is, and the failure modes already paid for.
 
-Last updated 2026-11-22.
+Last updated 2026-11-28.
 
 **Read the four blocks below before anything else.** They are the authoritative
 queue and state. Everything after them is evidence and history: where a section
@@ -117,7 +117,11 @@ was redeployed 2026-10-25 as `b02fad7`'s build, which added only the backup's
 scripts, and 2026-11-22 as `8dd387a`'s (builtAt 2026-11-22T21:23:27.971Z),
 which added only the row level security fix's migration, scripts and tests.
 The database is backed up to this PC on demand (`npm run backup`, step 5); the
-newest backup, `cyclingdataapp-2026-11-22T21-22-56Z.dump`, holds every ride.
+newest backup, `cyclingdataapp-2026-11-28T19-04-02Z.dump` (taken from
+`pool-tls`, its pg_dump checking Supabase's certificate), holds every ride.
+On production the server's own database connection is still unencrypted: the
+fix is built and reviewed on `pool-tls`, waiting on Julian's OK to deploy
+(the IN FLIGHT block at the top of NEXT).
 Since 2026-11-22 the eight tables have row level security on and nothing
 granted to Supabase's public API roles (step 5, "Parts (1) to (4) done").
 **Supabase paused the database on 2026-11-07** (free plan, a week idle): the
@@ -1062,9 +1066,11 @@ API is still off after the pause (step 5, "Checked 2026-11-28"). That server
 is set up on this PC for this project only, read-only (`read_only=true`: SQL
 runs as a read-only user, and no tool that writes is offered), with the
 database, debugging, development and docs tools.
-Checked 2026-11-22, read-only: no ride since ride 89 (52 rides) and no session
-open; production answers builtAt 2026-11-22T21:23:27.971Z (the merge of
-`supabase-rls`); the database is back after the 2026-11-07 pause. On
+Checked 2026-11-28 by that day's backup: still no ride since ride 89 (52
+rides, 36,266 fixes, 136,780 rows in all, as on 2026-11-22); production
+answers builtAt 2026-11-22T21:23:27.971Z (the merge of `supabase-rls`),
+unchanged since. On 2026-11-22, read-only: no session open; the database back
+after the 2026-11-07 pause. On
 2026-10-31: `main` was the only
 branch with work (nothing unmerged on origin); no ride since ride 89
 (2026-10-11; 52 rides, 36,266 fixes), so the 2026-10-25 18:33 backup holds
