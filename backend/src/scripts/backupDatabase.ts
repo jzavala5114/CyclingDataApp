@@ -48,6 +48,7 @@ import {
   backupFileName,
   childEnv,
   compareMeasures,
+  connectionRefusal,
   coverageProblems,
   createArchiveReader,
   dataArgs,
@@ -203,11 +204,9 @@ async function main(): Promise<boolean> {
   let bounds: Array<{ name: string; max: number | null }>;
   try {
     // What the connection's socket is, not what was asked for: refused before
-    // any query unless encrypted, and to Supabase unless its certificate was
-    // checked (db/databaseTls.ts).
-    const tls = socketTls(client.connection.stream);
-    if (!tls.encrypted) throw new Error("the connection to the database is not encrypted, and a backup is every ride's GPS fixes (encryptOwnConnection)");
-    if (toSupabase && !tls.verified) throw new Error("the connection to Supabase is encrypted, but its certificate was not checked (db/databaseTls.ts)");
+    // any query (connectionRefusal).
+    const refusal = connectionRefusal(socketTls(client.connection.stream), toSupabase);
+    if (refusal !== null) throw new Error(refusal);
     const { rows: serverRows } = await client.query<{ version: string; postgis: string | null }>(
       `select current_setting('server_version') as version,
               (select extversion from pg_catalog.pg_extension where extname = 'postgis') as postgis`,

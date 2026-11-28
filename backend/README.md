@@ -199,7 +199,9 @@ out of reach.
   like) is dropped with a warning in the log, because node-postgres lets the
   URL's settings override the code's: `sslmode=no-verify` there would quietly
   switch the check off. `PGSSLMODE` in the environment cannot either. A `host`
-  or `hostaddr` in the URL's query is refused.
+  or `hostaddr` in the URL's query is refused. With no `DATABASE_URL` (or an
+  empty one), node-postgres takes the host from `PGHOST`, and that host is
+  judged by the same rule.
 - `src/db/supabaseCa.ts` pins the root, "Supabase Root 2021 CA": the "Server
   root certificate" the dashboard offers (Database settings, SSL
   configuration), and the root the pooler itself sends. No public trust store
@@ -215,6 +217,24 @@ out of reach.
   `"database": {"verified": 4, "unverified": 0, "plain": 0, "protocols":
   ["TLSv1.3"]}`. The other two counts should stay 0. The server's start-up log
   line says the same.
+
+**When the check fails, the connection fails.** node-postgres and libpq never
+fall back to plain text, or to an unchecked connection, once TLS is asked for.
+If the check fails, every new connection is refused with Node's reason
+(`SELF_SIGNED_CERT_IN_CHAIN`, `UNABLE_TO_GET_ISSUER_CERT` or
+`ERR_TLS_CERT_ALTNAME_INVALID`). That happens if Supabase signs under a new
+root or intermediate before 2031 without warning, or if something between
+Railway and Supabase answers in its place. Connections already open carry on
+until they close. The server keeps running:
+- its start-up log line says which connections failed to open, and why;
+- `/health` still answers `ok: true` (it makes no query), with `verified` 0;
+- every request that needs the database answers 500, so the map draws
+  nothing.
+
+`npm run eval:tls` names the cause. The fix is the expiry procedure above:
+download the root from the dashboard, replace the PEM and the fingerprint in
+`src/db/supabaseCa.ts`, run `npm test` and `npm run eval:tls`, and deploy.
+Reverting this change instead would bring the map back sooner, unencrypted.
 
 ```
 npm run eval:tls   # read-only, production: are the connections to Supabase encrypted and checked?

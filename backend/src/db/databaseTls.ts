@@ -23,7 +23,11 @@ import { SUPABASE_ROOT_CA } from "./supabaseCa.js";
 // - Anywhere else: refused, rather than sent in the clear or checked against a
 //   root that is not its own.
 // A `host` or `hostaddr` in the URL's query would send node-postgres somewhere
-// other than the host judged here, so those are refused too.
+// other than the host judged here, so those are refused too. With no
+// DATABASE_URL (or an empty one, as an unresolved Railway reference gives),
+// node-postgres takes its host from PGHOST, else localhost, and its TLS from
+// PGSSLMODE: that host is judged by the same rule, so PG* variables copied
+// from the dashboard's separate fields cannot connect in the clear either.
 
 export type DatabaseHost = "supabase" | "local" | "other";
 
@@ -47,8 +51,8 @@ export const SUPABASE_TLS: Readonly<ConnectionOptions> = Object.freeze({ ca: SUP
 export interface PoolConnection {
   /** What pool.ts hands node-postgres for the connection. */
   config: { connectionString?: string; ssl?: Readonly<ConnectionOptions> };
-  /** Where DATABASE_URL points; "unset" when it is not set (the gate tests). */
-  host: DatabaseHost | "unset";
+  /** Where node-postgres will connect: DATABASE_URL's host, else PGHOST's, else localhost. */
+  host: Exclude<DatabaseHost, "other">;
   /** The URL's TLS settings that were dropped (Supabase only). */
   dropped: string[];
 }
@@ -67,13 +71,21 @@ function databaseUrl(value: string): URL {
 
 function refuse(hostname: string): Error {
   return new Error(
-    `DATABASE_URL points at ${hostname}: a connection goes to Supabase, checked against its root certificate (db/supabaseCa.ts), or to this machine, and anywhere else is refused rather than sent unchecked (db/databaseTls.ts)`,
+    `the database is at ${hostname}: a connection goes to Supabase, checked against its root certificate (db/supabaseCa.ts), or to this machine, and anywhere else is refused rather than sent unchecked (db/databaseTls.ts)`,
   );
 }
 
-/** pool.ts's connection for DATABASE_URL, by the rule above. */
-export function poolConnection(value: string | undefined): PoolConnection {
-  if (!value) return { config: {}, host: "unset", dropped: [] };
+/** pool.ts's connection for DATABASE_URL (or, without one, PGHOST), by the rule above. */
+export function poolConnection(value: string | undefined, env: NodeJS.ProcessEnv = process.env): PoolConnection {
+  if (!value) {
+    const pgHost = env.PGHOST?.trim();
+    // No PGHOST is pg's localhost; one starting with "/" is a Unix socket's directory.
+    if (!pgHost || pgHost.startsWith("/")) return { config: {}, host: "local", dropped: [] };
+    const host = databaseHost(pgHost);
+    if (host === "other") throw refuse(pgHost);
+    // An explicit `ssl` outranks PGSSLMODE; the rest still comes from PG*.
+    return { config: host === "supabase" ? { ssl: SUPABASE_TLS } : {}, host, dropped: [] };
+  }
   const url = databaseUrl(value);
   const keys = [...new Set(url.searchParams.keys())];
   const redirect = keys.find((key) => REDIRECT.test(key));

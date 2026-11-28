@@ -10,6 +10,7 @@ import {
   backupFileName,
   childEnv,
   compareMeasures,
+  connectionRefusal,
   compareSchema,
   coverageProblems,
   createArchiveReader,
@@ -66,6 +67,17 @@ test("pg_dump's connection is libpq's variables, the password decoded, Supabase'
   assert.throws(() => libpqEnv("mysql://u:p@h/db"), /not postgres/);
   assert.throws(() => libpqEnv("postgresql:///db"), /no host/);
   assert.throws(() => libpqEnv("not a url"), /not a URL/);
+});
+
+test("the backup refuses its own connection unless its socket is encrypted, and to Supabase unless the certificate was checked", () => {
+  const plain = { encrypted: false, verified: false, protocol: null };
+  const unchecked = { encrypted: true, verified: false, protocol: "TLSv1.3" };
+  const checked = { encrypted: true, verified: true, protocol: "TLSv1.3" };
+  assert.match(connectionRefusal(plain, true) ?? "", /not encrypted/);
+  assert.match(connectionRefusal(plain, false) ?? "", /not encrypted/, "a database on this machine is no exception");
+  assert.match(connectionRefusal(unchecked, true) ?? "", /certificate was not checked/);
+  assert.equal(connectionRefusal(unchecked, false), null, "the eval's stand-in on this machine signs its own certificate");
+  assert.equal(connectionRefusal(checked, true), null);
 });
 
 test("the backup's own connection (pool.ts) drops the shell's libpq settings and asks node-postgres for TLS", () => {

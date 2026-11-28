@@ -16,6 +16,7 @@
 import os from "node:os";
 import path from "node:path";
 import type { PoolClient } from "pg";
+import type { SocketTls } from "../db/connectionTls.js";
 import { libpqTls } from "../db/databaseTls.js";
 
 export interface TableMeasure {
@@ -396,6 +397,19 @@ export function libpqEnv(databaseUrl: string, rootFile?: string): Record<string,
     PGCONNECT_TIMEOUT: "20",
     PGAPPNAME: "cyclingdataapp-backup",
   };
+}
+
+/**
+ * Why the backup must not use its own connection, read from the connection's
+ * socket (db/connectionTls.ts), or null when it may: not encrypted; or, to
+ * Supabase, encrypted with the certificate unchecked. node-postgres never falls
+ * back to plain text once TLS is asked for, and pool.ts asks Supabase for a
+ * checked certificate, so this is the second line, not the first.
+ */
+export function connectionRefusal(tls: SocketTls, toSupabase: boolean): string | null {
+  if (!tls.encrypted) return "the connection to the database is not encrypted, and a backup is every ride's GPS fixes (encryptOwnConnection)";
+  if (toSupabase && !tls.verified) return "the connection to Supabase is encrypted, but its certificate was not checked (db/databaseTls.ts)";
+  return null;
 }
 
 /**

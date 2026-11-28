@@ -6,6 +6,7 @@ import { databaseConnections } from "./db/connectionTls.js";
 import { pool } from "./db/pool.js";
 import { warmPool } from "./db/warmPool.js";
 import { accessLog } from "./routes/accessLog.js";
+import { health } from "./routes/health.js";
 import { segmentsRouter } from "./routes/segments.js";
 import { sessionsRouter } from "./routes/sessions.js";
 
@@ -39,11 +40,9 @@ const BUILT_AT = (() => {
   }
 })();
 
-// `database`: the connections the pool has opened since the server started,
-// by what their sockets were (db/connectionTls.ts): `verified` is TLS with
-// Supabase's certificate checked; `unverified` and `plain` should stay 0. No
-// query: this counts what the pool already did.
-app.get("/health", (_req, res) => res.json({ ok: true, builtAt: BUILT_AT, database: databaseConnections.count() }));
+// With `database`, what each connection the pool opened turned out to be
+// (routes/health.ts).
+app.get("/health", (_req, res) => res.json(health(BUILT_AT)));
 
 // Express 4 does not catch rejections from async handlers, so a throw inside
 // one becomes an unhandled rejection -- which Node treats as fatal. A single

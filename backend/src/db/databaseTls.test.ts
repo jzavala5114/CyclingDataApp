@@ -86,8 +86,8 @@ test("this machine's throwaway servers keep what their URL says; anywhere else i
   const standIn = "postgresql://postgres:pw@127.0.0.1:55432/postgres?sslmode=disable";
   assert.deepEqual(poolConnection(standIn), { config: { connectionString: standIn }, host: "local", dropped: [] });
   assert.equal(sslOf(poolConnection(standIn).config), false, "TLS off, as that eval asks");
-  assert.deepEqual(poolConnection(undefined), { config: {}, host: "unset", dropped: [] });
-  assert.deepEqual(poolConnection(""), { config: {}, host: "unset", dropped: [] });
+  assert.deepEqual(poolConnection(undefined, {}), { config: {}, host: "local", dropped: [] }, "nothing set: pg's localhost");
+  assert.deepEqual(poolConnection("", {}), { config: {}, host: "local", dropped: [] });
   assert.throws(() => poolConnection("postgresql://u:p@db.example.com:5432/postgres"), /db\.example\.com: a connection goes to Supabase/);
   assert.throws(() => poolConnection("postgresql://u:p@10.0.0.5/postgres?sslmode=verify-full"), /refused/);
   assert.throws(() => poolConnection("postgresql://u:p@evilsupabase.com/postgres"), /refused/);
@@ -96,6 +96,36 @@ test("this machine's throwaway servers keep what their URL says; anywhere else i
   assert.throws(() => poolConnection("mysql://u:p@h/db"), /not postgres/);
   assert.throws(() => poolConnection("postgresql:///db"), /no host/);
   assert.throws(() => poolConnection("not a url"), /not a URL/);
+});
+
+test("with no DATABASE_URL, the host PGHOST names is judged by the same rule (the critic's F1)", () => {
+  const POOLER_HOST = "aws-0-us-west-2.pooler.supabase.com";
+  // The hole it closes: PG* variables alone, as the dashboard lists them, sent
+  // node-postgres to Supabase in the clear.
+  for (const value of [undefined, ""]) {
+    assert.deepEqual(poolConnection(value, { PGHOST: POOLER_HOST }), { config: { ssl: SUPABASE_TLS }, host: "supabase", dropped: [] }, `DATABASE_URL ${JSON.stringify(value)}`);
+    assert.deepEqual(poolConnection(value, { PGHOST: ` ${POOLER_HOST.toUpperCase()} ` }).host, "supabase", "spaces and case");
+    assert.throws(() => poolConnection(value, { PGHOST: "db.example.com" }), /db\.example\.com: a connection goes to Supabase/);
+    assert.throws(() => poolConnection(value, { PGHOST: "evilsupabase.com" }), /refused/);
+    assert.deepEqual(poolConnection(value, { PGHOST: "127.0.0.1", PGSSLMODE: "disable" }), { config: {}, host: "local", dropped: [] }, "a stand-in keeps its settings");
+    assert.deepEqual(poolConnection(value, { PGHOST: "/var/run/postgresql" }), { config: {}, host: "local", dropped: [] }, "a Unix socket's directory");
+  }
+  // And node-postgres, reading those same variables itself, ends up checking
+  // Supabase's certificate on that host, PGSSLMODE notwithstanding.
+  const keys = ["PGHOST", "PGPORT", "PGUSER", "PGSSLMODE"] as const;
+  const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  try {
+    Object.assign(process.env, { PGHOST: POOLER_HOST, PGPORT: "6543", PGUSER: "postgres.otsxafnmgdlldqkctzgo", PGSSLMODE: "disable" });
+    const client = new pg.Client(poolConnection(undefined).config) as unknown as { connectionParameters: { host: string; ssl: { ca?: string; rejectUnauthorized?: boolean } } };
+    assert.equal(client.connectionParameters.host, POOLER_HOST);
+    assert.equal(client.connectionParameters.ssl.ca, SUPABASE_ROOT_CA);
+    assert.equal(client.connectionParameters.ssl.rejectUnauthorized, true);
+  } finally {
+    for (const k of keys) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  }
 });
 
 test("libpq follows the same rule: verify-full against the root's file, require at home, refused elsewhere", () => {
