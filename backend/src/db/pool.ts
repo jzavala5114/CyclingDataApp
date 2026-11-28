@@ -4,6 +4,8 @@
 // import has run before the first query, and nothing can reach this Pool
 // without it. See pgTypes.ts, and pool.test.ts for what checks this file.
 import { Pool, type PoolClient } from "pg";
+import { databaseConnections } from "./connectionTls.js";
+import { poolConnection } from "./databaseTls.js";
 import { clientReplaced, driverReplaced } from "./pgTypes.js";
 
 type Checkout = Parameters<Pool["connect"]>[0];
@@ -80,8 +82,19 @@ class CheckedPool extends Pool {
 // press after any longer pause to open all four again. The server opens them
 // when it starts (warmPool.ts); a connection past the four still closes after
 // 10 minutes idle. pg-pool's end(), which every script calls, closes them all.
+//
+// The connection: to Supabase over TLS, its certificate checked against
+// Supabase's own root and its host name against the certificate; to this
+// machine's throwaway servers as their URLs say; anywhere else refused
+// (databaseTls.ts, which also says why a TLS setting in DATABASE_URL is
+// dropped). Until 2026-11-28 this pool spoke to Supabase in the clear.
+const connection = poolConnection(process.env.DATABASE_URL);
+if (connection.dropped.length > 0) {
+  console.warn(`database: ignored ${connection.dropped.join(", ")} in DATABASE_URL; a connection to Supabase is always TLS, checked against its root`);
+}
+
 export const pool = new CheckedPool({
-  connectionString: process.env.DATABASE_URL,
+  ...connection.config,
   connectionTimeoutMillis: 10_000,
   idleTimeoutMillis: 10 * 60_000,
   min: 4,
@@ -97,4 +110,13 @@ export const pool = new CheckedPool({
 // the connection; the next query opens a new one.
 pool.on("error", (err) => {
   console.error(`database: an idle connection failed and left the pool: ${err.message}`);
+});
+
+// Every connection the pool opens, counted by what its socket turned out to
+// be, not by what was asked for: /health reports the count (connectionTls.ts).
+// pg-pool emits this once the connection is up, TLS and login done, from
+// inside its checkout, so this must never throw: a client with no connection
+// (only a test's stand-in has none) counts as plain.
+pool.on("connect", (client) => {
+  databaseConnections.record(client.connection?.stream);
 });

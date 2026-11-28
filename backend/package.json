@@ -19,6 +19,7 @@
     "backup:restore-test": "tsx src/scripts/restoreDrill.ts",
     "eval:backup": "tsx src/scripts/evalBackup.ts",
     "eval:security": "tsx src/scripts/evalSecurity.ts",
+    "eval:tls": "tsx src/scripts/evalTls.ts",
     "eval:security-migration": "tsx src/scripts/evalSecurityMigration.ts",
     "eval:smoothing": "tsx src/scripts/evalSmoothingLag.ts",
     "eval:linker": "tsx src/scripts/evalLinkerFold.ts",

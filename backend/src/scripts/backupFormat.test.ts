@@ -42,22 +42,27 @@ import {
 const URL_ = "postgresql://postgres.otsxafnmgdlldqkctzgo:p%40ss%2Fw%3Ard%20x@aws-0-us-west-2.pooler.supabase.com:5432/postgres";
 const PASSWORD = "p@ss/w:rd x";
 
-test("pg_dump's connection is libpq's variables, the password decoded, and TLS required whatever it is pointed at", () => {
-  assert.deepEqual(libpqEnv(URL_), {
+test("pg_dump's connection is libpq's variables, the password decoded, Supabase's certificate checked, and TLS whatever it is pointed at", () => {
+  const ROOT = "C:\\t\\supabase-root-2021.crt";
+  assert.deepEqual(libpqEnv(URL_, ROOT), {
     PGHOST: "aws-0-us-west-2.pooler.supabase.com",
     PGPORT: "5432",
     PGUSER: "postgres.otsxafnmgdlldqkctzgo",
     PGPASSWORD: PASSWORD,
     PGDATABASE: "postgres",
-    PGSSLMODE: "require",
+    PGSSLMODE: "verify-full",
+    PGSSLROOTCERT: ROOT,
     PGCONNECT_TIMEOUT: "20",
     PGAPPNAME: "cyclingdataapp-backup",
   });
+  assert.throws(() => libpqEnv(URL_), /needs Supabase's root certificate in a file/, "no root, no connection to Supabase");
   const local = libpqEnv("postgres://u@127.0.0.1/");
   assert.equal(local.PGPORT, "5432", "no port: libpq's default");
   assert.equal(local.PGDATABASE, "postgres", "no database: postgres");
-  assert.equal(local.PGSSLMODE, "require", "a local database is no exception: there is one setting, and it is TLS");
-  assert.equal(libpqEnv(`${URL_}?sslmode=disable`).PGSSLMODE, "require", "a setting in the URL is not passed on");
+  assert.equal(local.PGSSLMODE, "require", "a local database is no exception: it is TLS, unchecked (the eval's stand-in signs itself)");
+  assert.equal(local.PGSSLROOTCERT, undefined);
+  assert.equal(libpqEnv(`${URL_}?sslmode=disable`, ROOT).PGSSLMODE, "verify-full", "a setting in the URL is not passed on");
+  assert.throws(() => libpqEnv("postgres://u:p@db.example.com/postgres", ROOT), /refused/, "anywhere else is refused");
   assert.throws(() => libpqEnv("mysql://u:p@h/db"), /not postgres/);
   assert.throws(() => libpqEnv("postgresql:///db"), /no host/);
   assert.throws(() => libpqEnv("not a url"), /not a URL/);

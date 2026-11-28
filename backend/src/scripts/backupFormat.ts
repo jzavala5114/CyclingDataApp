@@ -16,6 +16,7 @@
 import os from "node:os";
 import path from "node:path";
 import type { PoolClient } from "pg";
+import { libpqTls } from "../db/databaseTls.js";
 
 export interface TableMeasure {
   name: string;
@@ -368,13 +369,15 @@ export function toolMajor(versionLine: string): number | null {
 
 /**
  * pg_dump's connection, as the environment variables libpq reads, so the
- * password never sits on a command line. TLS is required, always: the
- * archive is every ride's GPS fixes. A database to back up must have TLS on,
- * a local one included (the review's stand-in had a self-signed certificate).
- * "require" encrypts without checking the certificate; checking it against
- * Supabase's CA (verify-full) waits on the same fix for pool.ts.
+ * password never sits on a command line. TLS always: the archive is every
+ * ride's GPS fixes. To Supabase, verify-full against Supabase's root, which
+ * libpq reads from `rootFile` (backupDatabase.ts writes it from
+ * db/supabaseCa.ts); a database on this machine needs TLS on too, unchecked
+ * (the review's stand-in has a self-signed certificate); anywhere else is
+ * refused. db/databaseTls.ts holds the rule, and pool.ts follows the same one.
+ * A TLS setting in the URL is never passed on.
  */
-export function libpqEnv(databaseUrl: string): Record<string, string> {
+export function libpqEnv(databaseUrl: string, rootFile?: string): Record<string, string> {
   let url: URL;
   try {
     url = new URL(databaseUrl);
@@ -389,7 +392,7 @@ export function libpqEnv(databaseUrl: string): Record<string, string> {
     PGUSER: decodeURIComponent(url.username),
     PGPASSWORD: decodeURIComponent(url.password),
     PGDATABASE: decodeURIComponent(url.pathname.replace(/^\//, "")) || "postgres",
-    PGSSLMODE: "require",
+    ...libpqTls(url.hostname, rootFile),
     PGCONNECT_TIMEOUT: "20",
     PGAPPNAME: "cyclingdataapp-backup",
   };
@@ -407,12 +410,13 @@ export function dropLibpqSettings(env: NodeJS.ProcessEnv): void {
 }
 
 /**
- * The backup's own connection to production (pool.ts's): the shell's libpq
- * settings dropped, and TLS required without checking the certificate, which
- * node-postgres calls "no-verify" (its "require" checks the certificate, and
- * Supabase's is signed by a CA Node does not carry). Matches pg_dump's
- * "require" (libpqEnv). Before its first query; backupDatabase.ts also refuses
- * a checked-out connection that is not encrypted.
+ * A script's own connection (pool.ts's): the shell's libpq settings dropped,
+ * and TLS asked for. To Supabase, pool.ts hands node-postgres its own `ssl`
+ * (verify-full against Supabase's root, db/databaseTls.ts), which outranks
+ * PGSSLMODE; so "no-verify" here only decides a database on this machine,
+ * where the backup's eval runs a stand-in with a self-signed certificate.
+ * Before the first query; backupDatabase.ts also refuses a connection whose
+ * socket is not encrypted, or, to Supabase, not verified.
  */
 export function encryptOwnConnection(env: NodeJS.ProcessEnv): void {
   dropLibpqSettings(env);

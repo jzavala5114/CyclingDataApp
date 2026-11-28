@@ -34,10 +34,14 @@ import "dotenv/config";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { socketTls } from "../db/connectionTls.js";
+import { databaseHost } from "../db/databaseTls.js";
 import { pool } from "../db/pool.js";
+import { SUPABASE_ROOT_CA } from "../db/supabaseCa.js";
 import {
   archiveContents,
   backupDir,
@@ -159,7 +163,18 @@ async function main(): Promise<boolean> {
     throw new Error(`BACKUP_DIR ${outDir} is inside the repository: a backup is every ride's GPS fixes, and goes nowhere git could commit it`);
   }
   fs.mkdirSync(outDir, { recursive: true });
-  const dumpEnv = childEnv(process.env, libpqEnv(databaseUrl));
+  // pg_dump checks Supabase's certificate against Supabase's root, which libpq
+  // reads only from a file: written here, removed when the backup exits. It is
+  // public, so a run killed outright leaves nothing that matters behind.
+  const toSupabase = databaseHost(new URL(databaseUrl).hostname) === "supabase";
+  let rootFile: string | undefined;
+  if (toSupabase) {
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "cyclingdataapp-supabase-root-"));
+    process.on("exit", () => fs.rmSync(rootDir, { recursive: true, force: true }));
+    rootFile = path.join(rootDir, "supabase-root-2021.crt");
+    fs.writeFileSync(rootFile, SUPABASE_ROOT_CA);
+  }
+  const dumpEnv = childEnv(process.env, libpqEnv(databaseUrl, rootFile));
   // pool.ts's connection: TLS, and none of the shell's PG* settings. After
   // toolsDir(), which reads PG_BIN; before the first query.
   encryptOwnConnection(process.env);
@@ -187,9 +202,12 @@ async function main(): Promise<boolean> {
   let measured: Awaited<ReturnType<typeof measureDatabase>>;
   let bounds: Array<{ name: string; max: number | null }>;
   try {
-    // node-postgres never falls back to plain text once TLS is asked for, so
-    // this is the setting that decides it: refused before any query.
-    if (!client.ssl) throw new Error("the connection to the database is not encrypted, and a backup is every ride's GPS fixes (encryptOwnConnection)");
+    // What the connection's socket is, not what was asked for: refused before
+    // any query unless encrypted, and to Supabase unless its certificate was
+    // checked (db/databaseTls.ts).
+    const tls = socketTls(client.connection.stream);
+    if (!tls.encrypted) throw new Error("the connection to the database is not encrypted, and a backup is every ride's GPS fixes (encryptOwnConnection)");
+    if (toSupabase && !tls.verified) throw new Error("the connection to Supabase is encrypted, but its certificate was not checked (db/databaseTls.ts)");
     const { rows: serverRows } = await client.query<{ version: string; postgis: string | null }>(
       `select current_setting('server_version') as version,
               (select extversion from pg_catalog.pg_extension where extname = 'postgis') as postgis`,

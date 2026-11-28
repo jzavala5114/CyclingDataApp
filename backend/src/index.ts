@@ -2,6 +2,7 @@ import "dotenv/config";
 import { readFileSync } from "node:fs";
 import cors from "cors";
 import express from "express";
+import { databaseConnections } from "./db/connectionTls.js";
 import { pool } from "./db/pool.js";
 import { warmPool } from "./db/warmPool.js";
 import { accessLog } from "./routes/accessLog.js";
@@ -38,7 +39,11 @@ const BUILT_AT = (() => {
   }
 })();
 
-app.get("/health", (_req, res) => res.json({ ok: true, builtAt: BUILT_AT }));
+// `database`: the connections the pool has opened since the server started,
+// by what their sockets were (db/connectionTls.ts): `verified` is TLS with
+// Supabase's certificate checked; `unverified` and `plain` should stay 0. No
+// query: this counts what the pool already did.
+app.get("/health", (_req, res) => res.json({ ok: true, builtAt: BUILT_AT, database: databaseConnections.count() }));
 
 // Express 4 does not catch rejections from async handlers, so a throw inside
 // one becomes an unhandled rejection -- which Node treats as fatal. A single
@@ -71,7 +76,10 @@ app.listen(port, () => {
   console.log(`backend listening on :${port}`);
   // The pool's kept connections, opened before the first press needs them.
   void warmPool(pool, pool.options.min ?? 0).then(({ opened, failed, ms }) => {
-    console.log(`database: opened ${opened} connection(s) in ${Math.round(ms)}ms`);
+    const tls = databaseConnections.count();
+    console.log(
+      `database: opened ${opened} connection(s) in ${Math.round(ms)}ms; TLS verified ${tls.verified}, unverified ${tls.unverified}, plain ${tls.plain} (${tls.protocols.join(", ") || "no TLS"})`,
+    );
     for (const reason of failed) console.error(`database: a connection failed to open at start: ${reason}`);
   });
 });

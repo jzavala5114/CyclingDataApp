@@ -64,8 +64,9 @@ It takes about a minute and writes an archive (pg_dump's own compressed
 format, about 10MB) and a manifest beside it, the same name plus `.json`, into
 `Documents/CyclingDataApp-backups` (`BACKUP_DIR` to change it; never inside
 this repository, since a backup is every ride's GPS fixes). It only reads
-production, over two connections, both encrypted (TLS required; the
-certificate is not checked yet, which waits on the same fix for `pool.ts`).
+production, over two connections, both encrypted and checked: TLS, with
+Supabase's certificate verified against Supabase's root ("Database
+connection" below).
 One read-only transaction holds a snapshot while every table's rows, a
 fingerprint of its contents and its definition (columns, constraints,
 indexes, triggers, policies, row security) are measured, and pg_dump copies
@@ -181,6 +182,59 @@ Every table the restore then creates starts closed, including any a migration
 after 004 added. Afterwards, `npm run eval:security` with `DATABASE_URL`
 pointing at the new project must pass.
 
+## Database connection: encrypted and checked
+
+Every connection from this backend to Supabase is TLS, its certificate checked
+twice: the chain against Supabase's own root, and the host name against the
+certificate (libpq calls this verify-full). Until 2026-11-28 the server's pool
+sent everything in the clear: every query and row, GPS fixes included, between
+Railway and Supabase. The pooler's login (SCRAM) kept only the password itself
+out of reach.
+
+- `src/db/databaseTls.ts` holds the rule, by where `DATABASE_URL` points.
+  Supabase (a host under supabase.com or supabase.co) gets TLS checked against
+  Supabase's root; this machine (localhost, 127.0.0.1, ::1) gets what its URL
+  says, for the evals' throwaway servers; anywhere else is refused at start.
+  A TLS setting in `DATABASE_URL` (`sslmode`, `ssl`, `sslrootcert` and the
+  like) is dropped with a warning in the log, because node-postgres lets the
+  URL's settings override the code's: `sslmode=no-verify` there would quietly
+  switch the check off. `PGSSLMODE` in the environment cannot either. A `host`
+  or `hostaddr` in the URL's query is refused.
+- `src/db/supabaseCa.ts` pins the root, "Supabase Root 2021 CA": the "Server
+  root certificate" the dashboard offers (Database settings, SSL
+  configuration), and the root the pooler itself sends. No public trust store
+  carries it. It expires 2031-04-26, and the pooler's own certificate
+  2030-03-11. Before then, download the new root from the dashboard, replace
+  the PEM and its fingerprint, and run `npm run eval:tls`.
+- `pool.ts` follows the rule, and so does the backup: `pg_dump` runs with
+  `PGSSLMODE=verify-full` and the root written to a temporary file (libpq
+  reads a root only from a file). The backup also refuses a connection whose
+  socket is not encrypted, or, to Supabase, not verified.
+- `/health` reports what each connection the server opened turned out to be,
+  read from its socket rather than from the settings:
+  `"database": {"verified": 4, "unverified": 0, "plain": 0, "protocols":
+  ["TLSv1.3"]}`. The other two counts should stay 0. The server's start-up log
+  line says the same.
+
+```
+npm run eval:tls   # read-only, production: are the connections to Supabase encrypted and checked?
+```
+
+`eval:tls` checks, against production:
+- `pool.ts`'s connection is TLS and verified, its chain ending at the pinned
+  root;
+- a handshake written without pg, trusting only the pinned root, verifies too;
+- `pool.ts`'s own TLS settings with the pin taken out, or asked for another
+  host name, are refused, so a loosened setting shows up here;
+- `pg_dump`'s settings connect through `psql`, and refuse another root, and the
+  pooler's address in place of its name;
+- nothing in the chain expires within 30 days (a note from a year out);
+- the deployed server's `/health` counts every connection it opened as
+  verified.
+
+It exits 1 on any failure. A server built before 2026-11-28 reports no count,
+and fails the last check.
+
 ## Security
 
 Supabase serves every project's `public` schema through its Data API, acting
@@ -246,17 +300,24 @@ its minute, so don't apply 004 during a backup; if it gives up, run it again.
 "Ours" is everything in `public` that no extension owns. It exits 1 on any
 failure.
 
-What the Security Advisor in Supabase's dashboard still lists, and why:
+What the Security Advisor in Supabase's dashboard lists, and why (read
+2026-11-28 through the Supabase MCP server):
 
 - **0008, RLS Enabled No Policy (INFO)**, on our eight tables. This is the
   intended state: no row reaches the API.
-- **0013 on `spatial_ref_sys`, 0014 (PostGIS in `public`), and 0028 and 0029
-  (PostGIS's `st_estimatedextent`, a security definer function `anon` may
-  call).** All of these belong to PostGIS, which `supabase_admin` installed:
-  it owns them and made their grants, so nothing `postgres` runs can change
-  them. Moving PostGIS out of `public` would mean dropping every geometry
-  column. The Data API being off is what keeps them from the outside; leave it
-  off.
+- **0014, Extension in Public (WARN)**: PostGIS is installed in `public`.
+
+While the Data API is off, that is all: its exposure rules (0013, 0028, 0029)
+flag only what the API serves. `eval:security`'s copies of the rules take
+`public` as exposed when no setting says otherwise, so it still notes 0013 on
+`spatial_ref_sys`, which is what the advisor would list, with 0028 and 0029 on
+PostGIS's `st_estimatedextent` (a security definer function `anon` may call),
+if the API were switched on. All of these belong to PostGIS, which
+`supabase_admin` installed: it owns them and made their grants, so nothing
+`postgres` runs can change them. Moving PostGIS out of `public` would mean
+dropping every geometry column. The Data API being off is what keeps them from
+the outside; leave it off. Through the API, every table answers 503
+`PGRST002` with no data (checked 2026-11-28 with the anon key).
 
 `eval:security-migration` builds a throwaway PostgreSQL set up as Supabase
 sets up a project, with the roles, their powers and both roles' default
@@ -297,11 +358,12 @@ npm run eval:path       # eval: how a press-and-hold selection grows, on the sto
 npm run eval:backup     # eval: the backup and its restore test, against a stand-in for production
 npm run eval:security   # eval: whether Supabase's API roles can reach anything of ours (read-only)
 npm run eval:security-migration  # eval: migration 004 and its undo, against a stand-in
+npm run eval:tls        # eval: whether the connections to Supabase are encrypted and checked (read-only)
 ```
 
 `npm test` runs Node's built-in test runner through tsx. It needs nothing but
-the source, so it is safe on any checkout. The first five evals and
-`eval:security` read the live database and write nothing; `eval:backup` and
+the source, so it is safe on any checkout. The first five evals,
+`eval:security` and `eval:tls` read the live database and write nothing; `eval:backup` and
 `eval:security-migration` reach no database but the stand-in each builds and
 deletes ("Backups", "Security").
 
