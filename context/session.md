@@ -12,90 +12,6 @@ stale.
 
 ## NEXT, IN ORDER
 
-### IN FLIGHT, 2026-11-28: the database connection encrypted and checked, built, NOT deployed
-
-**Branch `pool-tls`**, pushed, unmerged: `32cc279` is the change, `5b4de02`
-the cold review's fixes, the commits after them notes. Continue on it. Julian
-asked for it ("lets go with the servers database-connection TLS fix"); the
-merge redeploys the server, so it waits on his OK. Production still connects
-in the clear: builtAt 2026-11-22T21:23:27.971Z.
-
-**What it is** (backend/README.md, "Database connection: encrypted and
-checked"). `db/databaseTls.ts` is one rule for node-postgres and libpq. A
-Supabase host (DATABASE_URL's, or PGHOST's when DATABASE_URL is unset or empty)
-gets TLS checked against Supabase Root 2021 CA and its host name checked. The
-root is pinned in `db/supabaseCa.ts`: the dashboard's "Server root
-certificate", SHA-256 80:70:25:AD...E6:CA:FA, equal to the root the pooler
-sends; it expires 2031-04-26, the pooler's own certificate 2030-03-11. This
-machine keeps what its URL says (the evals' throwaway servers); anywhere else
-is refused at start. TLS settings in DATABASE_URL are dropped, since pg merges
-the URL over the code's options. pg_dump runs verify-full with the root in a
-temp file (the backup review's F7). Every connection's socket is counted, and
-`/health` reports `database: {verified, unverified, plain, protocols}`
-(`routes/health.ts`).
-
-**Proven 2026-11-28**, from this PC against production:
-- backend `npm test` 597 of 597, tsc clean;
-- `npm run eval:tls` 8 of 9: pool.ts's connection TLSv1.3, verified to the
-  pinned root; an independent handshake verifies; the pin removed and a wrong
-  host name are refused; psql with verify-full connects, another root and the
-  pooler's address are refused; nothing expires within 1,198 days. The 9th,
-  "deployed", fails until the deploy, by design;
-- 11 mutants killed (M8 first written as an equivalent mutant: base64 padding
-  bits), plus the review's four re-proven;
-- live `npm run backup` with verify-full PASS
-  (`cyclingdataapp-2026-11-28T19-04-02Z.dump`); `eval:backup` 12 of 12;
-- the cold review (178k, 26 calls): FAIL. F1 blocking: with no DATABASE_URL,
-  PG* variables connected to Supabase in the clear. F2, F3 should-fix; F4
-  minor. All reproduced, fixed, re-proven: the critic's own probe now sees an
-  SSLRequest.
-Stated limits: index.ts's /health line has no gate test (index.ts starts the
-server on import), so eval:tls's "deployed" check is what catches it; a tunnel
-on localhost counts as this machine.
-
-**The "before" runs**, 2026-11-28, production on the old build:
-`eval:latency` PASS, warm median 597ms, after 40s quiet 332, 813 and 380ms;
-the first presses 1,365 and 1,658ms (the database cold after hours idle).
-
-**When Julian says yes, in order, from `backend/`:**
-1. `curl -s https://cyclingdataapp-backend-production.up.railway.app/health`
-   (builtAt 2026-11-22T21:23:27.971Z), and no ride recording
-   (`PGSSLMODE=no-verify npx tsx C:/Users/Julian/AppData/Local/Temp/claude/c--Users-Julian-Documents-GitHub-CyclingDataApp/e24d4bb5-018e-46b7-89ee-9dee82f392bf/scratchpad/supabase-rls/quiet-check.mts`).
-2. Merge by CLAUDE.md's ritual: rebase on origin/main, fast-forward main,
-   push. backend/** changed, so Railway redeploys. Poll `/health` alone,
-   every 15s, until builtAt changes. Judge times by Railway's `Date` header:
-   this PC's clock ran 1m45s fast.
-3. `/health` must show `database` verified 4 (the warm-up), unverified 0,
-   plain 0, protocols ["TLSv1.3"]; then `GET /segments` with a map box
-   (`?minLon=-104.90&minLat=38.78&maxLon=-104.78&maxLat=38.88`) must answer
-   200 with 525 segments.
-4. `npm run eval:tls` must PASS 9 of 9, and `npm run eval:latency` PASS,
-   compared with the "before" run (a new connection now also pays a TLS
-   handshake; the four kept ones pay it once, at start).
-5. Notes: this block removed; step 5's bullet to DEPLOYED with the numbers;
-   STATE.
-
-**If the deployed server cannot reach the database** (`/segments` 500,
-`/health` verified 0): revert the merge on main and push, which brings back
-the unencrypted connection, then read the start-up log line's reason
-(README, "When the check fails").
-
-**Done when:** `/health` counts only verified connections; `eval:tls` 9 of
-9; `eval:latency` PASS; main holds the change.
-
-**Evidence**, in the scratchpad of session `e24d4bb5`, `C:/Users/Julian/AppData/Local/Temp/claude/c--Users-Julian-Documents-GitHub-CyclingDataApp/e24d4bb5-018e-46b7-89ee-9dee82f392bf/scratchpad/pool-tls/`:
-`critique/rubric.md` (frozen before the review; written after the build, a
-process gap), `critique/verdict.md` and `critique/probes/`; `mutate.mjs`
-with `mutants.out`, `mutants-2.out`, `mutants-after-fix.out` and
-`mutant-c11b-evalbackup.out`; `eval-tls-before-deploy.out`,
-`eval-tls-after-fix.out`; `latency-before.out`; `prod-ca-2021.crt` and
-`root-from-pooler.pem`.
-
-After it, worth a look (unverified, about 10k): Supabase's "Enforce SSL on
-incoming connections" (Database settings, SSL configuration), so Supabase
-itself refuses a plain connection. Check first whether it covers the pooler,
-and that nothing of ours still connects in the clear.
-
 Rewritten 2026-10-21, after the lag's trace and the profile scrub. Closed
 work keeps its evidence below the STATE block: "CLOSED 2026-10-16 and -17"
 (the mixing artefact and option A) and "CLOSED 2026-10-10 and -11" (the old
@@ -112,16 +28,16 @@ press from this PC takes about 0.45s warm and 0.47s after 40s quiet, against
 the map) is on the phone, and Julian on 2026-10-21: "it works", with one
 change, made the same day (`17ae9d0`, on the phone since 19:21): the path's
 start and end are reached before the finger gets to the screen's edge (step
-1). The server's code is unchanged since 2026-10-18 (`9a0058a`); production
-was redeployed 2026-10-25 as `b02fad7`'s build, which added only the backup's
-scripts, and 2026-11-22 as `8dd387a`'s (builtAt 2026-11-22T21:23:27.971Z),
-which added only the row level security fix's migration, scripts and tests.
+1). The server's code was unchanged from 2026-10-18 (`9a0058a`) to
+2026-11-28; production was redeployed 2026-10-25 as `b02fad7`'s build, which
+added only the backup's scripts, and 2026-11-22 as `8dd387a`'s, which added
+only the row level security fix's migration, scripts and tests. **Since
+2026-11-28 it runs `d22b39d`'s build (builtAt 2026-11-29T02:32:50.718Z UTC):
+the server's database connection is encrypted and Supabase's certificate
+checked** (step 5).
 The database is backed up to this PC on demand (`npm run backup`, step 5); the
 newest backup, `cyclingdataapp-2026-11-28T19-04-02Z.dump` (taken from
 `pool-tls`, its pg_dump checking Supabase's certificate), holds every ride.
-On production the server's own database connection is still unencrypted: the
-fix is built and reviewed on `pool-tls`, waiting on Julian's OK to deploy
-(the IN FLIGHT block at the top of NEXT).
 Since 2026-11-22 the eight tables have row level security on and nothing
 granted to Supabase's public API roles (step 5, "Parts (1) to (4) done").
 **Supabase paused the database on 2026-11-07** (free plan, a week idle): the
@@ -130,7 +46,10 @@ postgres.otsxafnmgdlldqkctzgo not found`), so the app drew no lines, until
 Julian restored the project from the dashboard (back by 2026-11-22; the email
 gives 90 days). It pauses again after any idle week; a daily request that runs
 a real query would stop that (about 30k, not built, unchecked which activity
-Supabase counts: the backend's four open idle connections did not).
+Supabase counts: the backend's four open idle connections did not). The
+2026-11-07 pause came 7 days after the 2026-10-31 reads from this PC, so
+reads may count (inferred from one pause): if they do, the next is due about
+2026-12-05, a week after the 2026-11-28 checks and deploy.
 
 **Julian's decision, 2026-10-20: no Supabase Pro yet.** Pro is $25 a month;
 he will take it when the app opens to more users. Until then he is the only
@@ -193,8 +112,9 @@ user, testing, and the lag's last case is managed on the free plan (step 4).
      the same day (`b02fad7`, deployed as builtAt 2026-10-25T22:37:29.495Z; the
      server's code is unchanged).** `npm run backup` in `backend/` (README,
      "Backups") takes about a minute and only reads production, over two
-     connections, both TLS, the certificate checked (verify-full) from branch
-     `pool-tls` on (the review's F7: the IN FLIGHT block above). One
+     connections, both TLS, the certificate checked (verify-full) since
+     `32cc279` (the review's F7, closed 2026-11-28: the database
+     connection's bullet below). One
      read-only snapshot holds every
      app table's rows, fingerprint (md5 of its rows' sorted md5s) and
      definition (a line per column, constraint, index, trigger, policy and
@@ -212,7 +132,8 @@ user, testing, and the lag's last case is managed on the free plan (step 4).
      `.dump.failed` on a failure, the manifest keeping every result
      (`restoreTests`). Only a `.dump` is a backup.
      - **The review** (verdict and harness: `C:/Users/Julian/AppData/Local/Temp/claude/c--Users-Julian-Documents-GitHub-CyclingDataApp/e24d4bb5-018e-46b7-89ee-9dee82f392bf/scratchpad/backup-tools/critique/`) found 1 high,
-       5 medium, 4 low at `2b698a9`; all but F7 are fixed in `b02fad7`.
+       5 medium, 4 low at `2b698a9`; all but F7 are fixed in `b02fad7`, F7
+       in `32cc279` (2026-11-28).
        `npm run eval:backup` is its harness made permanent: the backup and
        restore test run for real against a stand-in built from the newest
        backup (TLS on, Git's openssl), in each situation the review broke
@@ -235,22 +156,81 @@ user, testing, and the lag's last case is managed on the free plan (step 4).
        its zip has no published checksum, PostGIS's md5 matched). Not yet: a
        schedule (Julian, 2026-10-25: "Not now"), a copy off this PC, a
        restore into a real Supabase project.
-   - **The backend's database connection is not encrypted, on production,
-     until `pool-tls` deploys** (found 2026-10-25; built 2026-11-28: the IN
-     FLIGHT block above). `pool.ts` sets
-     no `ssl` and `DATABASE_URL` has no `sslmode`, so node-postgres
-     connects in the clear: from this PC with the same settings, the socket
-     is a plain `Socket`, not TLS. The pooler logs in by SCRAM
-     (`require_auth`: `scram-sha-256` connects, `password` and `md5` are
-     refused), so the password never crosses in usable form; every query
-     and row does, GPS fixes included, between Railway and Supabase.
-     Unchecked: whether Railway's environment sets `PGSSLMODE` (the CLI is
-     logged out). The fix is `ssl` in `pool.ts` against Supabase's root
-     certificate, since its pooler's certificate is signed by Supabase's
-     own CA. The backup's two connections are TLS since `b02fad7`, so this
-     is the server's alone; checking the certificate (verify-full) for the
-     backup's too needs the same CA file (the review's F7). Julian chose it
-     on 2026-11-28 ("lets go with the servers database-connection TLS fix").
+   - **The backend's database connection: encrypted and checked, DEPLOYED
+     2026-11-28** (`32cc279`, the cold review's fixes `5b4de02`; production
+     runs `d22b39d`'s build, builtAt 2026-11-29T02:32:50.718Z UTC). Found
+     2026-10-25: `pool.ts` set no `ssl`, so every query and row, GPS fixes
+     included, crossed between Railway and Supabase in the clear (never the
+     password: the pooler logs in by SCRAM). Julian chose the fix on
+     2026-11-28 ("lets go with the servers database-connection TLS fix") and
+     OK'd the deploy that evening ("lets do the finished change 1st, and have
+     it go live").
+     - **What it is** (backend/README.md, "Database connection: encrypted
+       and checked"). `db/databaseTls.ts` is one rule for node-postgres and
+       libpq. A Supabase host (DATABASE_URL's, or PGHOST's when DATABASE_URL
+       is unset or empty) gets TLS checked against Supabase Root 2021 CA and
+       its host name checked. The root is pinned in `db/supabaseCa.ts`: the
+       dashboard's "Server root certificate", SHA-256 80:70:25:AD...E6:CA:FA,
+       equal to the root the pooler sends; it expires 2031-04-26, the
+       pooler's own certificate 2030-03-11, and `eval:tls` fails 30 days
+       before either. This machine keeps what its URL says (the evals'
+       throwaway servers); anywhere else is refused at start. TLS settings
+       in DATABASE_URL are dropped, since pg merges the URL over the code's
+       options. pg_dump runs verify-full with the root in a temp file (the
+       backup review's F7). Every connection's socket is counted, and
+       `/health` reports `database: {verified, unverified, plain,
+       protocols}` (`routes/health.ts`).
+     - **Proven before the deploy**, 2026-11-28, from this PC against
+       production: `npm test` 597 of 597, tsc clean; `eval:tls` 8 of 9, the
+       9th ("deployed") failing by design until the deploy; 11 mutants
+       killed, plus the review's four re-proven; a live `npm run backup`
+       with verify-full (`cyclingdataapp-2026-11-28T19-04-02Z.dump`) and
+       `eval:backup` 12 of 12. The cold review (178k, 26 calls): FAIL, F1
+       blocking (with no DATABASE_URL, PG* variables connected to Supabase
+       in the clear), F2 and F3 should-fix, F4 minor; all reproduced, fixed
+       and re-proven, the critic's own probe now seeing an SSLRequest.
+     - **Deployed and measured**, by Railway's clock (this PC's ran 1m48s
+       fast). First, no ride recording (no sample in 30 minutes, no session
+       open, no lock on our tables) and `npm test` 597 of 597 on `d22b39d`.
+       `main` fast-forwarded `de5d9a4..d22b39d`, pushed about 02:32:24 UTC;
+       the new build answered `/health` at 02:33:06 with `database` verified
+       4 (the pool's warm-up), unverified 0, plain 0, TLSv1.3, and still the
+       same after every check below. `GET /segments` with a Colorado
+       Springs box: 200, 525 segments, byte for byte the 2026-11-22 deploy's
+       body (sha256 96f046cb6c44f7a9). `eval:tls` 9 of 9. `eval:latency`
+       PASS, no slower: warm median 300ms, after 40s quiet 278, 306 and
+       308ms, against the old build's 597ms and 332, 813 and 380ms the same
+       day; the first presses 674ms (trails) and 1,872ms (downtown), against
+       1,365 and 1,658ms (the cold database, step 4). Every press reused the
+       four kept connections
+       (`opened 0`), so none paid a TLS handshake; only a newly opened
+       connection does.
+     - **Stated limits.** index.ts's `/health` line has no gate test
+       (index.ts starts the server on import), so `eval:tls`'s "deployed"
+       check is what catches it; a tunnel on localhost counts as this
+       machine.
+     - **If the check fails** (README, "When the check fails, the connection
+       fails"): every new connection is refused, never falling back to plain
+       text; the server keeps running, `/health` answers `ok: true` with
+       `verified` below the warm-up's 4, and every request that needs the
+       database answers 500, so the map draws nothing. `npm run eval:tls`
+       names the cause. To undo the change: revert `5b4de02` and `32cc279`
+       on a branch, fast-forward `main`, push; that brings the unencrypted
+       connection back.
+     - **Evidence**, in the scratchpad of session `e24d4bb5`, `pool-tls/`:
+       `critique/` (`rubric.md`, frozen before the review but written after
+       the build, a process gap; `verdict.md`; `probes/`), `mutate.mjs`
+       with `mutants.out`, `mutants-2.out`, `mutants-after-fix.out` and
+       `mutant-c11b-evalbackup.out`; `eval-tls-before-deploy.out`,
+       `eval-tls-after-fix.out`, `eval-tls-after-deploy.out`;
+       `latency-before.out`, `latency-after-deploy.out`; `deploy-poll.log`,
+       `segments-tls.json`, `npmtest-before-merge.txt`.
+   - **Supabase's "Enforce SSL on incoming connections"** (Database
+     settings, SSL configuration; unverified, about 10k): Supabase itself
+     would then refuse a plain connection. Check first whether it covers
+     the pooler, and that nothing of ours still connects in the clear: the
+     server's `/health` counts its plain connections (0 since the deploy);
+     the scripts that reach Supabase are unchecked one by one.
    - **Supabase's security warnings: real, unused, checked 2026-10-25
      read-only; the fix waits on Julian's OK** (about 60k with its test and
      check). Supabase also emails them ("Issues as of 03 Oct 2026").
@@ -1042,7 +1022,7 @@ fix), saved selections, a climb finder.
 
 - **The same-way class.** Unexplained. NEXT item 4.
 
-## STATE, 2026-11-22
+## STATE, 2026-11-28
 
 `main` is the base, and every task branch is merged into it. The ten from
 2026-10-10/11 were deleted on 2026-10-11, locally and on origin;
@@ -1055,11 +1035,11 @@ to delete, and so are `press-hold-plan`, `path-route`, `path-route-live`,
 `path-lag-fix`, `lag-trace-notes`, `lag-swap-notes`, `profile-scrub`,
 `next-steps-notes`, `install-profile-scrub`, `scrub-reach-inset`,
 `database-backup`, `backup-fixes-notes`, `notes-before-compact`,
-`supabase-rls` and `supabase-check-notes`.
-**In flight: `pool-tls`**, pushed, unmerged: the database connection
-encrypted and checked, built and reviewed, waiting on Julian's OK to deploy
-(the IN FLIGHT block at the top of NEXT). Migration 004 is applied and
-`supabase-rls` merged (2026-11-22, step 5, "Parts (1) to (4) done").
+`supabase-rls`, `supabase-check-notes` and `pool-tls`.
+Nothing in flight: `pool-tls` is merged and deployed (2026-11-28, `d22b39d`'s
+build, builtAt 2026-11-29T02:32:50.718Z UTC: the database connection
+encrypted and checked, step 5). Migration 004 is applied and `supabase-rls`
+merged (2026-11-22, step 5, "Parts (1) to (4) done").
 Checked 2026-11-28, read-only, through the Supabase MCP server: Supabase's
 Security Advisor lists only 0008 (INFO) on the eight and 0014, and the Data
 API is still off after the pause (step 5, "Checked 2026-11-28"). That server
@@ -1067,9 +1047,10 @@ is set up on this PC for this project only, read-only (`read_only=true`: SQL
 runs as a read-only user, and no tool that writes is offered), with the
 database, debugging, development and docs tools.
 Checked 2026-11-28 by that day's backup: still no ride since ride 89 (52
-rides, 36,266 fixes, 136,780 rows in all, as on 2026-11-22); production
-answers builtAt 2026-11-22T21:23:27.971Z (the merge of `supabase-rls`),
-unchanged since. On 2026-11-22, read-only: no session open; the database back
+rides, 36,266 fixes, 136,780 rows in all, as on 2026-11-22), and again just
+before the deploy (no sample in 30 minutes, no session open); production
+answered builtAt 2026-11-22T21:23:27.971Z (the merge of `supabase-rls`)
+until the `pool-tls` deploy. On 2026-11-22, read-only: no session open; the database back
 after the 2026-11-07 pause. On
 2026-10-31: `main` was the only
 branch with work (nothing unmerged on origin); no ride since ride 89
@@ -1079,9 +1060,12 @@ database is awake (a free project pauses after about a week idle).
 **Waiting on Julian:**
 - trying the scrub's reach and the readout at a large font (step 1), and
   the three press-and-hold behaviours on a ride (step 2);
-- an OK to merge `pool-tls`, which redeploys the server with its database
-  connection encrypted and checked (the IN FLIGHT block at the top of NEXT);
-  then, recommended, the lag's two free fixes (step 4, about 50k each);
+- recommended next (2026-11-28, not yet decided by Julian): the keep-alive
+  that stops Supabase pausing the database (about 30k, "Where things
+  stand"), then the lag's two free fixes (step 4, about 50k each). Why that
+  order: no ride since 2026-10-11, keeping the database warm helps only on a
+  ride, and a paused database blanks the whole map. Also Supabase's
+  "Enforce SSL" switch (step 5, about 10k);
 - the elevation readout beside the scrub dot: Julian chose (2026-11-01) the
   height alone in a label beside the dot, the card unchanged, solo with one
   critic. Which height waits on his "B": our profile set once per selection
@@ -1101,12 +1085,17 @@ database is awake (a free project pauses after about a week idle).
 The 40MB leftover `%TEMP%/cyclingdataapp-restore-test-kvyLcB` is deleted
 (2026-11-17, Julian's OK; 20KB of empty directories by then).
 
-`path-lag-fix` is merged (`9a0058a`); production runs `8dd387a`'s build
-(builtAt 2026-11-22T21:23:27.971Z, the server's code unchanged since `9a0058a`); the
+`path-lag-fix` is merged (`9a0058a`); production runs `d22b39d`'s build
+(builtAt 2026-11-29T02:32:50.718Z, the server's first code change since
+`9a0058a`: the database connection encrypted and checked); the
 lag's last case waits on Julian ("2. **App**", "Next", step 1). No running job.
 The phone runs the release APK built from `17ae9d0` (installed 2026-10-21 at
 19:21, phone clock).
-Last code change `0a7f0f1` (2026-11-22): migration 004, row level security
+Last code change `32cc279` and `5b4de02` (2026-11-28): the server's
+database connection encrypted and Supabase's certificate checked, pg_dump's
+too (`backend/` db, the health route, index.ts, the backup scripts,
+`eval:tls`, README; deployed as `d22b39d`'s build). Before it, `0a7f0f1`
+(2026-11-22): migration 004, row level security
 on the eight tables with the API roles' grants taken away (`backend/`
 migration, schema.sql, a gate test, two evals, README; applied and deployed,
 the server's code unchanged). Before it, `b02fad7` (2026-10-25): the
