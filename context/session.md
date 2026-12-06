@@ -499,6 +499,37 @@ nothing, and `runs-91.out` is ride 91.
   known phantoms staying dead, next-door duplicates counted, and `npm run
   verify-rebuild` (a rolled-back rebuild, on Julian's OK) before any real
   rebuild. First measure 1 and 2 over every ride (read-only, about 60k).
+- **Measured 2026-12-06**, read-only, 51 usable rides, with eval:gate's own
+  instrument (traceSession, the 15m witness from the original fixes, its run
+  and line verdicts): `pocket-ride/measure-passage-stops.mts`, output
+  `measure.out`. Controls: ride 91 comes out right (#29808 and #10248
+  admitted, #8098 refused, and #21993's 22.9m too); the shipped arm equals
+  production's stored runs on 48 of 51 rides (15, 29 and 42 differ by 1 to 5
+  runs; traceSession skips the speed filter).
+  - Rule 1, 30m connectors: 24 new runs, 18 witnessed (224m), 0 denied, 6
+    unjudgeable (39m), 13 of them on a turn; 12 new lines: 3 real ground
+    (40m), 5 next door (50m), 1 phantom (23m), 3 no witness (10m); nothing
+    lost. Covered 270.28km to 270.54km (+0.1%).
+  - Rule 1, nodes only: 18 new runs (13 witnessed, 0 denied); 8 new lines (2
+    real, 3 next door, 1 phantom, 2 no witness). Misses ride 91's Costilla,
+    which needs the 22m leg #8314.
+  - Rule 2, stops at 10m/10s: collapsed 388 stays (1,597 fixes); 5 new runs
+    (4 witnessed, 1 denied) against 10 shipped runs (337m) and 8 lines lost.
+    Rule 1+2 inherits the losses.
+  - The one "phantom", Costilla #28611 forward (18m, rides 14 and 29), is by
+    inspection a real turn: Wahsatch #9270 kept, then #28611 (11m, 3 to 4
+    fixes), then Costilla #28612, #28613 and #5168 kept eastbound, each
+    within 2s. The witness cannot see 15m on an 18m piece entered at a
+    corner. Next door (5 lines, 50m) is mostly trail junctions (Pawnee
+    Ridge #50397 both ways, Palmer Point #75375, Scrub Oak Connector #78233)
+    and Saint Vrain #17829.
+  - **Verdict:** rule 1 with 30m connectors adds a little, safely: no denied
+    run and no confirmed phantom. Rule 2 is rejected: slow climbing reads as
+    a stay, and at ride 91's light no fix arrived during the wait anyway.
+    Worth testing in a build: refuse a candidate whose ground a kept
+    neighbour already draws (the next-door five). The archive's gain is
+    small because most rides are trails with the phone mounted; corners on
+    short downtown pieces are what pocket rides like 91 make.
 
 ### 1. The zero-run census
 
@@ -1148,9 +1179,10 @@ database is awake (a free project pauses after about a week idle).
   order: no ride since 2026-10-11, keeping the database warm helps only on a
   ride, and a paused database blanks the whole map. Also Supabase's
   "Enforce SSL" switch (step 5, about 10k);
-- ride 91's finding, a turn made on short pieces is not drawn (NEXT, "Ride
-  91"): recommended, measure options 1 and 2 (a turn-aware passage
-  rule, stops collapsed) over every ride first (read-only, about 60k);
+- ride 91's finding (NEXT, "Ride 91"), measured 2026-12-06: whether to
+  build rule 1, the turn-aware passage rule (about 300k with tests, an eval
+  and a critic, then `verify-rebuild` and `rebuild-model` on his OK, and a
+  deploy); rule 2 is rejected;
 - the elevation readout beside the scrub dot: Julian chose (2026-11-01) the
   height alone in a label beside the dot, the card unchanged, solo with one
   critic. Which height waits on his "B": our profile set once per selection
