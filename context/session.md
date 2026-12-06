@@ -3,7 +3,7 @@
 Working notes for picking this project back up. Covers what exists, why it's
 built the way it is, and the failure modes already paid for.
 
-Last updated 2026-11-28.
+Last updated 2026-12-06.
 
 **Read the four blocks below before anything else.** They are the authoritative
 queue and state. Everything after them is evidence and history: where a section
@@ -37,7 +37,8 @@ the server's database connection is encrypted and Supabase's certificate
 checked** (step 5).
 The database is backed up to this PC on demand (`npm run backup`, step 5); the
 newest backup, `cyclingdataapp-2026-11-28T19-04-02Z.dump` (taken from
-`pool-tls`, its pg_dump checking Supabase's certificate), holds every ride.
+`pool-tls`, its pg_dump checking Supabase's certificate), holds every ride
+through ride 89; rides 90 and 91 (2026-12-01 and -02 UTC) came after it.
 Since 2026-11-22 the eight tables have row level security on and nothing
 granted to Supabase's public API roles (step 5, "Parts (1) to (4) done").
 **Supabase paused the database on 2026-11-07** (free plan, a week idle): the
@@ -48,8 +49,9 @@ gives 90 days). It pauses again after any idle week; a daily request that runs
 a real query would stop that (about 30k, not built, unchecked which activity
 Supabase counts: the backend's four open idle connections did not). The
 2026-11-07 pause came 7 days after the 2026-10-31 reads from this PC, so
-reads may count (inferred from one pause): if they do, the next is due about
-2026-12-05, a week after the 2026-11-28 checks and deploy.
+reads may count (inferred from one pause). Rides 90 and 91 (2026-12-01 and
+-02 UTC) and read-only queries on 2026-12-06 came since; if reads count, the
+next pause is due about a week after the last use.
 
 **Julian's decision, 2026-10-20: no Supabase Pro yet.** Pro is $25 a month;
 he will take it when the app opens to more users. Until then he is the only
@@ -402,9 +404,8 @@ user, testing, and the lag's last case is managed on the free plan (step 4).
    right").
 7. **Grade ride 89** (about 20k, read-only): it landed 2026-10-11 and is
    still ungraded: `npm run verify-barometer` in `backend/`; a pass is
-   `alive` ("HOW TO REBUILD THE APK, AND HOW A RIDE IS GRADED"). No ride has
-   landed since (checked 2026-10-31: 52 rides, 36,266 fixes, the newest
-   ride 89).
+   `alive` ("HOW TO REBUILD THE APK, AND HOW A RIDE IS GRADED"). Rides 90 and 91
+   (2026-12-01 and -02 UTC) landed since, ungraded too.
 8. **The numbered items below**: the zero-run census first.
 
 **Free plan limits to keep in mind.** Supabase pauses a free project after
@@ -421,6 +422,48 @@ also sizes the gaps the feature has to bridge. Items 2 to 5 follow.
 **Re-estimate anything large before starting it**: the last large read-only
 tasks ran 2 to 3 times over budget (STATE, "How work is sized"), and option A's
 one cold critic took 181k on a 1,400-line diff against an 80k ask.
+
+### Ride 91: a turn made on short pieces is not drawn (diagnosed 2026-12-06, not built)
+
+Julian's screenshots (2026-12-06), phone in a pocket for the first time
+("conditions outside"): while recording, the phone's dotted track ran the
+Pueblo Avenue north diagonal, east on Costilla across Weber, south on Weber,
+then the Pueblo Avenue south diagonal; after the ride nothing was drawn on
+Costilla or Weber. Measured read-only; scripts and output in the scratchpad
+of session `e24d4bb5`, `pocket-ride/`: `runs-for-ride.mts` runs a ride
+through processSession's own filters, matcher, stitcher and gate, writing
+nothing, and `runs-91.out` is ride 91.
+- **Not the pocket, not the recording.** Accuracy on the Costilla stretch 4
+  to 5m; while moving, a fix every 1.8s (median). Every gap over 10s (530s in
+  all) was standing still: a 34s light at Costilla and Weber, 12 minutes
+  parked at the end. Ride 91 overall: accuracy p50 7.2m, p90 13.2m (ride 89,
+  mounted: 3.7 and 4.9m), the worst at the first fix (95m) and while parked.
+- **The gate dropped it.** The fixes ran 13 to 14m from the centrelines and 1
+  to 3m from the sidewalk lines (north side of Costilla, east side of Weber):
+  most likely the sidewalks and crossings. The matcher took them, as five
+  short runs: Costilla #29808 10.2m of 33 (31%); after the light, Weber #8098
+  13.7m of 45 (30%) and Weber #10248 18.2m of 46 (40%), one stretch split at
+  the Costilla junction; Pueblo #8296 and #8297, one fix each. Each fails
+  `qualifiesAt` (25m or 70%), so none is drawn. The height filter dropped no
+  fix there (its 19: 2 near the start, 4 crossing Cimarron, 13 parked).
+- Ride 91 in all: 19 runs, 8 kept (exactly the 8 rows in
+  session_segment_matches, so the script reproduces production), 11 dropped,
+  all short and at junctions or stops; Nevada #21993 missed by 2m (22.9m of
+  45).
+- **The lever, not built: judge a chain of runs, not each run alone.** A short
+  run the ride passes through, entering from one kept neighbour and leaving to
+  another, was ridden; one street's pieces either side of a junction count
+  together (Weber #8098 and #10248: 32m). The trap: the fixes from the
+  corner where Julian waited landed on Weber north of Costilla (#8098), which
+  he did not ride, so a chain rule must not draw a waiting corner. Lowering
+  25m/70% instead would bring back the five phantom lines the gate exists to
+  stop. First measure (read-only, about 40k): over every ride, the metres the
+  chain rule would draw, and whether any known phantom returns (`npm run
+  eval:gate`). Then a build (medium, tests, an eval and a critic: about 300k
+  by the calibration note) and `rebuild-model` on Julian's OK for old rides.
+- Also open, a product question: the phone draws the ride's own track while
+  recording and nothing shows it afterwards, though every fix is stored. A
+  "this ride's path" layer would bring the dotted line back.
 
 ### 1. The zero-run census
 
@@ -1046,6 +1089,10 @@ API is still off after the pause (step 5, "Checked 2026-11-28"). That server
 is set up on this PC for this project only, read-only (`read_only=true`: SQL
 runs as a read-only user, and no tool that writes is offered), with the
 database, debugging, development and docs tools.
+Checked 2026-12-06, read-only: rides 90 (2026-12-01 00:36 UTC, 72 fixes, 7
+runs kept) and 91 (2026-12-02 00:02 UTC, 206 fixes, 8 runs kept) have landed
+and were processed; the 2026-11-28 backup predates both, and neither is
+graded. Ride 91's missing turn at Costilla: NEXT, "Ride 91".
 Checked 2026-11-28 by that day's backup: still no ride since ride 89 (52
 rides, 36,266 fixes, 136,780 rows in all, as on 2026-11-22), and again just
 before the deploy (no sample in 30 minutes, no session open); production
@@ -1066,6 +1113,9 @@ database is awake (a free project pauses after about a week idle).
   order: no ride since 2026-10-11, keeping the database warm helps only on a
   ride, and a paused database blanks the whole map. Also Supabase's
   "Enforce SSL" switch (step 5, about 10k);
+- ride 91's finding, a turn made on short pieces is not drawn (NEXT, "Ride
+  91"): recommended, measure the chain rule over every ride first
+  (read-only, about 40k);
 - the elevation readout beside the scrub dot: Julian chose (2026-11-01) the
   height alone in a label beside the dot, the card unchanged, solo with one
   critic. Which height waits on his "B": our profile set once per selection
