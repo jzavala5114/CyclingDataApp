@@ -464,6 +464,41 @@ nothing, and `runs-91.out` is ride 91.
 - Also open, a product question: the phone draws the ride's own track while
   recording and nothing shows it afterwards, though every fix is stored. A
   "this ride's path" layer would bring the dotted line back.
+- **Options researched 2026-12-06** (Julian: "detecting a corner and treating
+  it differently", "multiple viable pathways"), ranked:
+  1. **A turn-aware passage rule** (recommended). Consecutive runs inside the
+     stitch window whose segments meet at a junction node, directly or through
+     a connector of about 25m found on the graph, are judged together against
+     the gate, and each piece draws only its covered extent. Each piece must
+     leave the node the one before it arrived at: Costilla #29808 arrives at
+     node 55768011 and Weber-north #8098 (backward) arrives there too, so
+     #8098, the corner crossing, is refused, while #10248 (backward) leaves it
+     and is kept. The graph is connected here through the north diagonal's Y:
+     #8318 ends at node 1973263657, whose 22m leg #8314 reaches #29808
+     (Julian's fixes cut the corner and never touched #8314). Precedent:
+     Quddus, Ochieng and Noland's topological map matching, which weighs link
+     connectivity and heading at junctions. No Viterbi and no threshold moves,
+     so neither settled row is reopened; `buildEndAdjacency` already exists.
+  2. **Stops collapsed before matching** (stay points: a radius and a minimum
+     time, standard trajectory cleaning). The 34s light split this turn, and
+     parked fixes make junk runs (ride 91's one-fix Cimarron run; 13 height
+     drops while parked). Whether the five phantom lines behind 0.7 came from
+     waits is unchecked; if they did, this removes them at the source.
+  3. **Sidewalks and crossings as match candidates, folded to their street
+     afterwards.** Fixes sit 1 to 3m from the sidewalk lines instead of 13 to
+     14m from the centreline. The strongest fix for parallel paths, and the
+     largest change: about 20,000 more candidates, every ride re-matched.
+  4. **A Viterbi only in a window around a junction whose pieces came out
+     short.** Downtown pieces share nodes (checked here), unlike the trail
+     junctions behind the settled "no". Only if 1 leaves real losses.
+  5. Later, if at all: turn detection from the phone's gyroscope (an APK
+     change; ride 91's GPS headings were clean, 81 to 100 then 176 to 192
+     degrees) and ride history as a tie-breaker (the press-and-hold fork rule
+     is right 85.3% of the time).
+  Guardrails for any of them: the 15m witness (`npm run eval:gate`), the
+  known phantoms staying dead, next-door duplicates counted, and `npm run
+  verify-rebuild` (a rolled-back rebuild, on Julian's OK) before any real
+  rebuild. First measure 1 and 2 over every ride (read-only, about 60k).
 
 ### 1. The zero-run census
 
@@ -1114,8 +1149,8 @@ database is awake (a free project pauses after about a week idle).
   ride, and a paused database blanks the whole map. Also Supabase's
   "Enforce SSL" switch (step 5, about 10k);
 - ride 91's finding, a turn made on short pieces is not drawn (NEXT, "Ride
-  91"): recommended, measure the chain rule over every ride first
-  (read-only, about 40k);
+  91"): recommended, measure options 1 and 2 (a turn-aware passage
+  rule, stops collapsed) over every ride first (read-only, about 60k);
 - the elevation readout beside the scrub dot: Julian chose (2026-11-01) the
   height alone in a label beside the dot, the card unchanged, solo with one
   critic. Which height waits on his "B": our profile set once per selection
