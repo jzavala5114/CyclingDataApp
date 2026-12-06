@@ -373,6 +373,7 @@ npm test                # gate tests: deterministic, no database, well under 2s
 npm run eval:quality    # where the elevation model stands, against the live archive
 npm run eval:smoothing  # eval: the zero-phase elevation smoother
 npm run eval:linker     # eval: what folding a sidewalk does to the drawn map
+npm run eval:passage    # eval: what the passage rule adds to the drawn map, judged by the 15 m witness
 npm run eval:query-types  # eval: what every query returns, against the type the code declares
 npm run eval:path       # eval: how a press-and-hold selection grows, on the stored rides
 npm run eval:backup     # eval: the backup and its restore test, against a stand-in for production
@@ -382,7 +383,7 @@ npm run eval:tls        # eval: whether the connections to Supabase are encrypte
 ```
 
 `npm test` runs Node's built-in test runner through tsx. It needs nothing but
-the source, so it is safe on any checkout. The first five evals,
+the source, so it is safe on any checkout. The first six evals,
 `eval:security` and `eval:tls` read the live database and write nothing; `eval:backup` and
 `eval:security-migration` reach no database but the stand-in each builds and
 deletes ("Backups", "Security").
@@ -426,6 +427,24 @@ it cost" is answered before anything is written. Takes thresholds as an
 argument (`npm run eval:linker 0.5,0.6,0.7`) and prints a per-line gained/lost
 diff, because a net bucket count hides a street losing its line to a sidewalk
 gaining one.
+
+`npm run eval:passage` checks the passage rule (`src/services/passageRule.ts`).
+The traversal gate keeps a run that covers 25 m or 70% of its segment. A turn
+made on short pieces near a junction splits into runs too short for either,
+so the turn was never drawn: ride 91 lost Costilla and Weber that way. The
+rule keeps the runs the gate dropped between two it kept when they chain from
+one to the other through the network, each leaving by the node the one before
+it arrived at (or reaching it through at most 30 m of network with no fixes),
+within the stitch window; a run of two fixes or fewer is never kept, and an
+out-and-back counts when the ride comes back through the node it turned at
+(ride 82 on Chamberlain). `processSession` and `traceSession` call the
+same function, so every eval that replays rides sees what production draws.
+The eval replays every usable ride with the gate alone and with the rule, and
+judges what the rule adds with eval:gate's witness (`findPasses` at 15 m,
+which never reads the rule). It exits 1 unless ride 91 comes out as measured
+(#29808 and #10248 kept, #8098 refused), nothing the gate draws is lost, the
+witness denies none of the added runs, and every line it calls a phantom is in
+`KNOWN_TURNS` with the inspection that cleared it.
 
 `npm run eval:quality` reports three numbers, all asked of buckets rather than
 raw samples, because the anchor correction is applied on the way into a bucket

@@ -17,6 +17,7 @@ import {
   type BucketSample,
 } from "./elevationAggregator.js";
 import { rejectElevationSpikes, smoothElevations } from "./elevationSmoothing.js";
+import { passageAdmits } from "./passageRule.js";
 import { rejectImpossibleSpeeds } from "./positionSpikes.js";
 import { demKey, ensureDemElevations, type DemPosition } from "./demElevation.js";
 import { fitAnchor, MIN_POINTS_FOR_ANCHOR } from "./anchorFit.js";
@@ -58,6 +59,9 @@ export interface DiscardedRun {
 export interface ProcessResult {
   matchedRuns: number;
   discardedRuns: number;
+  // Of matchedRuns, the runs the traversal gate dropped and the passage rule
+  // kept: short pieces a turn went through (passageRule.ts).
+  passageRuns: number;
   // Metres subtracted from this ride to line it up with the terrain model,
   // or null if it was merged unanchored.
   demOffsetM: number | null;
@@ -172,7 +176,7 @@ export async function processSession(
 
   if (sampleRows.length === 0) {
     return {
-      matchedRuns: 0, discardedRuns: 0, demOffsetM: null,
+      matchedRuns: 0, discardedRuns: 0, passageRuns: 0, demOffsetM: null,
       demPoints: 0, rejectedSpikes: 0, rejectedSpeeds: 0, discards: [],
     };
   }
@@ -237,6 +241,15 @@ export async function processSession(
   // been measured.
   const qualifying: QualifyingRun[] = [];
   const rejected: Array<{ run: (typeof runs)[number]; segment: Segment; assessment: ReturnType<typeof assessRun> }> = [];
+  // Every run with the gate's verdict and what it would merge, in run order:
+  // the passage rule below decides on the dropped runs between two kept ones,
+  // so nothing can be filed until every run has been assessed.
+  const assessed: Array<{
+    run: (typeof runs)[number];
+    segment: Segment;
+    assessment: ReturnType<typeof assessRun>;
+    mergeable: QualifyingRun;
+  }> = [];
   // Every run's reach along its segment, kept per segment+direction so a
   // traversal broken into fragments can be recognised afterwards.
   const reachByKey = new Map<string, { from: number; to: number; runs: number }>();
@@ -299,23 +312,44 @@ export async function processSession(
     gapByRun.set(run, previousEndMs == null ? null : (startedMs - previousEndMs) / 1000);
     lastEndByKey.set(key, endedMs);
 
-    if (!assessment.qualified) {
-      rejected.push({ run, segment, assessment });
-      continue;
-    }
-    qualifying.push({
+    assessed.push({
+      run,
       segment,
-      direction: run.direction,
-      buckets: profile.buckets,
-      // The clamped extent, not the raw one. The gate above still judges the
-      // raw span, so widening here can only change how far an accepted line is
-      // drawn -- it can never turn a rejected run into a drawn one.
-      coveredFromM: extent.coveredFromM,
-      coveredToM: extent.coveredToM,
-      firstSampleId: run.samples[0].id,
-      lastSampleId: run.samples[run.samples.length - 1].id,
+      assessment,
+      mergeable: {
+        segment,
+        direction: run.direction,
+        buckets: profile.buckets,
+        // The clamped extent, not the raw one. The gate above still judges the
+        // raw span, so widening here can only change how far an accepted line
+        // is drawn -- the clamp never turns a rejected run into a drawn one.
+        // (The passage rule below can; it decides on its own evidence.)
+        coveredFromM: extent.coveredFromM,
+        coveredToM: extent.coveredToM,
+        firstSampleId: run.samples[0].id,
+        lastSampleId: run.samples[run.samples.length - 1].id,
+      },
     });
   }
+
+  // A turn made on short pieces: the dropped runs that chain from one kept run
+  // to the next through the network were ridden through, and are merged like
+  // any kept run. See passageRule.ts.
+  const throughPassage = passageAdmits(
+    assessed.map(({ run, assessment }) => ({
+      segmentId: run.segmentId,
+      direction: run.direction,
+      startedMs: Date.parse(run.samples[0].recordedAt),
+      endedMs: Date.parse(run.samples[run.samples.length - 1].recordedAt),
+      fixes: run.samples.length,
+      qualified: assessment.qualified,
+    })),
+    segmentRows,
+  );
+  assessed.forEach(({ run, segment, assessment, mergeable }, i) => {
+    if (assessment.qualified || throughPassage.has(i)) qualifying.push(mergeable);
+    else rejected.push({ run, segment, assessment });
+  });
 
   // Filled in after the loop because the stitched reach isn't known until every
   // run has been seen.
@@ -393,6 +427,7 @@ export async function processSession(
   return {
     matchedRuns: qualifying.length,
     discardedRuns: runs.length - qualifying.length,
+    passageRuns: throughPassage.size,
     demOffsetM: anchorM,
     demPoints,
     rejectedSpikes: rejectedSpikes.length,

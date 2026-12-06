@@ -10,6 +10,7 @@ import {
 } from "./traceOutAndBack.js";
 import { MAX_ACCURACY_M } from "../services/segmentMatcher.js";
 import { MIN_PASS_M, RETRACE_M } from "../services/segmentPasses.js";
+import { cornerRide } from "../services/syntheticCorner.js";
 import type { Segment, SessionSample } from "../types/index.js";
 
 // The pass ledger decides which matcher defect is worth fixing, so a wrong
@@ -381,4 +382,26 @@ test("a ride with no samples is an empty trace, not a crash", () => {
   assert.deepEqual(t.losses, []);
   assert.equal(t.coveredM, 0);
   assert.equal(t.buckets, 0);
+});
+
+// -- the passage rule, end to end ---------------------------------------------
+
+test("THE PASSAGE RULE: a corner piece the gate drops is drawn when the ride passes through it", () => {
+  // syntheticCorner: First Street #1 kept, the corner piece #2 dropped by the
+  // gate (3 fixes, 18.5m of 40), Corner Avenue #3 kept.
+  const { samples, segments } = cornerRide();
+  const on = traceSession(1, samples, segments, { keepOneWay: true });
+  const off = traceSession(1, samples, segments, { keepOneWay: true, passage: false });
+  assert.ok(!off.drawn.has("2|forward"), "the gate alone drops the corner piece");
+  assert.ok(on.drawn.has("2|forward"), [...on.drawn].join(","));
+  assert.equal(on.merged, off.merged + 1);
+  assert.equal(on.discarded, off.discarded - 1);
+  assert.deepEqual(on.runs.filter((r) => r.throughPassage).map((r) => r.segmentId), [2]);
+});
+
+test("a corner run of two fixes is not drawn, even through a passage", () => {
+  const { samples, segments } = cornerRide({ turnAtM: 115 });
+  const on = traceSession(1, samples, segments, { keepOneWay: true });
+  assert.ok(!on.drawn.has("2|forward"), [...on.drawn].join(","));
+  assert.ok(on.drawn.has("1|forward") && on.drawn.has("3|forward"), [...on.drawn].join(","));
 });

@@ -16,6 +16,7 @@ import {
   SHIPPED_GATE,
   type GateThresholds,
 } from "../services/elevationAggregator.js";
+import { passageAdmits } from "../services/passageRule.js";
 import {
   findPasses,
   CORRIDOR_M,
@@ -238,6 +239,8 @@ export interface DrawnRun {
   coveredM: number;
   startedMs: number;
   endedMs: number;
+  /** Drawn because the passage rule kept it, not the gate (passageRule.ts). */
+  throughPassage?: boolean;
 }
 
 /** One pass `findPasses` saw. Bearing-free, so identical under every arm. */
@@ -357,6 +360,8 @@ export function witnessFloorFrom(argv: readonly string[]): number {
  * lines the gate's coverage door admits, while the gate itself stays where it is.
  * `gate` replays the traversal gate at other thresholds, the shipped ones by
  * default. The matcher and the witness never see it, so only what is drawn moves.
+ * `passage` applies the passage rule after the gate, as processSession does;
+ * off, the trace shows the gate alone, which is how eval:passage measures it.
  */
 export function traceSession(
   sessionId: number,
@@ -367,11 +372,13 @@ export function traceSession(
     matcher,
     minPassM = MIN_PASS_M,
     gate = SHIPPED_GATE,
+    passage = true,
   }: {
     keepOneWay?: boolean;
     matcher?: MatchOptions;
     minPassM?: number;
     gate?: GateThresholds;
+    passage?: boolean;
   } = {},
 ): SessionTrace {
   const losses: Loss[] = [];
@@ -418,6 +425,8 @@ export function traceSession(
     }
 
     const records: RunRecord[] = [];
+    // Index-aligned with `records`: what each run would draw.
+    const assessedRuns: Array<{ run: (typeof runs)[number]; a: ReturnType<typeof assessRun> }> = [];
     for (const run of runs) {
       const segment = byId.get(run.segmentId);
       if (!segment) continue;
@@ -427,16 +436,30 @@ export function traceSession(
         before: first > 0 ? smoothed[first - 1] : undefined,
         after: last < smoothed.length - 1 ? smoothed[last + 1] : undefined,
       });
-      const qualified = qualifiesAt(a.spanM, a.coverageFraction, gate);
       records.push({
         segmentId: run.segmentId,
         direction: run.direction,
         startedMs: Date.parse(run.samples[0]!.recordedAt as unknown as string),
         endedMs: Date.parse(run.samples[run.samples.length - 1]!.recordedAt as unknown as string),
-        qualified,
+        qualified: qualifiesAt(a.spanM, a.coverageFraction, gate),
         spanM: a.spanM,
         coverage: a.coverageFraction,
       });
+      assessedRuns.push({ run, a });
+    }
+    // The passage rule, exactly as processSession applies it: dropped runs that
+    // chain from one kept run to the next are drawn. From here on `qualified`
+    // means drawn, which is what every verdict below asks about.
+    const throughPassage = passage
+      ? passageAdmits(
+          records.map((r, i) => ({ ...r, fixes: assessedRuns[i]!.run.samples.length })),
+          segments,
+        )
+      : new Set<number>();
+    for (const i of throughPassage) records[i]!.qualified = true;
+
+    for (const [i, { run, a }] of assessedRuns.entries()) {
+      const qualified = records[i]!.qualified;
       // The same health counters evalLinkerFold reports, so a sweep can see a
       // direction fix paid for with lost coverage.
       if (qualified) {
@@ -456,6 +479,7 @@ export function traceSession(
           coveredM: runCoveredM,
           startedMs: Date.parse(run.samples[0]!.recordedAt as unknown as string),
           endedMs: Date.parse(run.samples[run.samples.length - 1]!.recordedAt as unknown as string),
+          throughPassage: throughPassage.has(i),
         });
         for (const s of run.samples) drawnFix.set(s.id, key);
       } else {

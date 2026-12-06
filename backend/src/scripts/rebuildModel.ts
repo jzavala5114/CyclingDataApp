@@ -56,7 +56,7 @@ try {
   await client.query("delete from segment_elevation_buckets");
 
   for (const session of usable) {
-    const { matchedRuns, discardedRuns, demOffsetM, demPoints,
+    const { matchedRuns, discardedRuns, passageRuns, demOffsetM, demPoints,
             rejectedSpikes, rejectedSpeeds, discards } = await processSession(client, session.id);
     totalMatched += matchedRuns;
     totalDiscarded += discardedRuns;
@@ -71,7 +71,8 @@ try {
     const spikes = rejectedSpikes > 0 ? `, ${rejectedSpikes} height spikes dropped` : "";
     const speeds = rejectedSpeeds > 0 ? `, ${rejectedSpeeds} unreachable fixes dropped` : "";
     console.log(
-      `  session ${session.id}: ${session.samples} samples -> ${matchedRuns} runs merged, ${discardedRuns} discarded${spikes}${speeds}, ${anchor}`,
+      `  session ${session.id}: ${session.samples} samples -> ${matchedRuns} runs merged` +
+        `${passageRuns > 0 ? ` (${passageRuns} through a passage)` : ""}, ${discardedRuns} discarded${spikes}${speeds}, ${anchor}`,
     );
   }
 
