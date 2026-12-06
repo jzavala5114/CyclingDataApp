@@ -12,6 +12,49 @@ stale.
 
 ## NEXT, IN ORDER
 
+### IN FLIGHT, 2026-12-06: the passage rule, built and tested, NOT reviewed, NOT deployed
+
+**Branch `passage-rule`**, pushed, unmerged: `b020810`. Julian asked for it
+("build rule 1"). The design and the measurement behind it: "Ride 91", under
+"Next, in order" below.
+
+**What it is.** `backend/src/services/passageRule.ts`: after the traversal
+gate, the dropped runs that chain from one kept run to the next through the
+network are kept, each leaving by the node the one before it arrived at (or
+reaching it within `CONNECTOR_M` = 30m of network with no fixes), inside the
+45s stitch window; runs of `TINY_RUN_FIXES` = 2 fixes or fewer never; the
+chain keeping the most runs wins; an out-and-back links (ride 82,
+Chamberlain). `processSession` and `traceSession` (the evals' replay, option
+`passage`, on by default) both call it. `ProcessResult.passageRuns` (not in
+the API response) is printed by `rebuild-model`.
+
+**Proven 2026-12-06:** backend `npm test` 617 of 617, typecheck clean; 16
+rule tests and 4 wiring tests on `services/syntheticCorner.ts` (a corner the
+real matcher splits); 12 of 12 unit mutants killed. `npm run eval:passage`
+PASS: ride 91 as measured (#29808, #10248 and #21993 kept, #8098 refused); 24
+runs added (263m), 18 witnessed, 0 denied, 0 lost; 12 new lines: 3 real
+ground (`EXPECTED_REAL`), 5 next door, 1 phantom (`KNOWN_TURNS`: Costilla
+#28611, a turn by inspection), 3 no witness; 3 of 3 eval mutants make it
+fail. A same-piece ban added mid-build removed Chamberlain's real line; it was
+reverted, and `EXPECTED_REAL` now guards that line.
+
+**Next, in order, each on Julian's word:**
+1. The cold critic (medium: one round; about 200k, plus fixes of about 40% of
+   it), attacker brief; its rubric is the measurement's own criteria: no
+   denied run, nothing the gate draws lost, ride 91 as measured, no
+   uninspected phantom.
+2. A fresh `npm run backup` (the newest, 2026-11-28, predates rides 90 and
+   91; `rebuild-model` cannot be undone), then `npm run verify-rebuild`, a
+   rebuild in a rolled-back transaction, to see processSession's own result.
+3. Merge to `main` (`backend/**` deploys; poll `/health` alone until builtAt
+   changes), then `npm run rebuild-model` from `main`, then `GET /segments`
+   live and the lines at Costilla and Weber in the app.
+
+**Evidence**, in the scratchpad of session `e24d4bb5`:
+`C:/Users/Julian/AppData/Local/Temp/claude/c--Users-Julian-Documents-GitHub-CyclingDataApp/e24d4bb5-018e-46b7-89ee-9dee82f392bf/scratchpad/passage-rule/` (`eval-passage-final.out`, `mutate.mjs`,
+`mutants-unit-2.out`, `mutants-eval.out`) and `pocket-ride/` for the
+measurement.
+
 Rewritten 2026-10-21, after the lag's trace and the profile scrub. Closed
 work keeps its evidence below the STATE block: "CLOSED 2026-10-16 and -17"
 (the mixing artefact and option A) and "CLOSED 2026-10-10 and -11" (the old
@@ -423,7 +466,7 @@ also sizes the gaps the feature has to bridge. Items 2 to 5 follow.
 tasks ran 2 to 3 times over budget (STATE, "How work is sized"), and option A's
 one cold critic took 181k on a 1,400-line diff against an 80k ask.
 
-### Ride 91: a turn made on short pieces is not drawn (diagnosed 2026-12-06, not built)
+### Ride 91: a turn made on short pieces is not drawn (diagnosed 2026-12-06; rule 1 built on `passage-rule`, not deployed: the IN FLIGHT block)
 
 Julian's screenshots (2026-12-06), phone in a pocket for the first time
 ("conditions outside"): while recording, the phone's dotted track ran the
@@ -1179,10 +1222,10 @@ database is awake (a free project pauses after about a week idle).
   order: no ride since 2026-10-11, keeping the database warm helps only on a
   ride, and a paused database blanks the whole map. Also Supabase's
   "Enforce SSL" switch (step 5, about 10k);
-- ride 91's finding (NEXT, "Ride 91"), measured 2026-12-06: whether to
-  build rule 1, the turn-aware passage rule (about 300k with tests, an eval
-  and a critic, then `verify-rebuild` and `rebuild-model` on his OK, and a
-  deploy); rule 2 is rejected;
+- the passage rule (the IN FLIGHT block at the top of NEXT): built and
+  tested on `passage-rule`; next his OK for the cold critic (about 250k with
+  its fixes), then for the backup, `verify-rebuild`, the deploy and
+  `rebuild-model`;
 - the elevation readout beside the scrub dot: Julian chose (2026-11-01) the
   height alone in a label beside the dot, the card unchanged, solo with one
   critic. Which height waits on his "B": our profile set once per selection
