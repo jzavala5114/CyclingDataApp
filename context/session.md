@@ -12,7 +12,7 @@ stale.
 
 ## NEXT, IN ORDER
 
-### IN FLIGHT, 2026-12-06: the passage rule, built; the cold critic FAILED it (4 blocking findings, all reproduced); NOT fixed, NOT deployed
+### IN FLIGHT, 2026-12-06: the passage rule, built, reviewed (critic FAIL) and fixed; NOT deployed
 
 **Branch `passage-rule`**, pushed, unmerged: `b020810`. Julian asked for it
 ("build rule 1"). The design and the measurement behind it: "Ride 91", under
@@ -21,8 +21,9 @@ stale.
 **What it is.** `backend/src/services/passageRule.ts`: after the traversal
 gate, the dropped runs that chain from one kept run to the next through the
 network are kept, each leaving by the node the one before it arrived at (or
-reaching it within `CONNECTOR_M` = 30m of network with no fixes), inside the
-45s stitch window; runs of `TINY_RUN_FIXES` = 2 fixes or fewer never; the
+reaching it across at most `CONNECTOR_M` = 30m of other pieces), inside the
+45s stitch window and never starting before the one before it ends; the
+slices of a capped run meet at their cuts (`pieceEnds`); runs of `TINY_RUN_FIXES` = 2 fixes or fewer never; the
 chain keeping the most runs wins; an out-and-back links (ride 82,
 Chamberlain). `processSession` and `traceSession` (the evals' replay, option
 `passage`, on by default) both call it. `ProcessResult.passageRuns` (not in
@@ -38,7 +39,47 @@ ground (`EXPECTED_REAL`), 5 next door, 1 phantom (`KNOWN_TURNS`: Costilla
 fail. A same-piece ban added mid-build removed Chamberlain's real line; it was
 reverted, and `EXPECTED_REAL` now guards that line.
 
-**Where it stopped, 2026-12-06: checkpoint 2, the critic's verdict: FAIL.**
+**Where it stopped, 2026-12-06: checkpoint 3, the review's findings fixed**
+(Julian: "yes do the fixes"; no second critic, medium's cap is one round).
+Code commit `33857f0` on `passage-rule`, pushed, unmerged. Each finding
+and what closed it:
+- **F1:** `pieceEnds` gives each slice of a capped run its own ends: slice
+  0 the run's start node, the last slice its end node, every other end a cut
+  that only consecutive piece_index share; keyed by way and ordered node
+  pair, so a closed way's two runs stay apart (`buildEndAdjacency` joins
+  them: Debt). Tests: right way kept and wrong way refused on a middle
+  slice, a missing slice is a gap, a closed way, agreement with
+  `buildEndAdjacency`. eval:passage's new ENDS check compares the two on
+  every ride's network: 42,220 pieces, the same (90 of closed ways left
+  out). The critic's probe now refuses the capped flicker in both callers
+  (`fixes/capped-flicker-acceptance.out`).
+- **F2:** PARITY in `traceOutAndBack.test.ts` runs six synthetic corners
+  through processSession and traceSession, among them a 20m connector no fix
+  lands on with a 40s link (`syntheticCorner.ts` gains `connectorM` and
+  `waitS`; `rideClient` moved there). The critic's parity probe over the
+  51 rides: passage counts equal on 51 of 51 (`fixes/parity-probe.out`).
+- **F3:** the overlap tolerance is gone: a run may not start before the one
+  before it ends, which is a stitched span, never a handover. Tests: ride
+  51's shape, and the boundary at 0s.
+- **F4, F5, F8:** README, the rule's comments and eval:gate's header say
+  what is true: traceSession skips the speed filter (5 of 51 rides replay
+  some kept runs differently, ride 42 the most), six replays are still gate
+  only, the clamp writes 452.7m for the 24 runs against 263.2m raw, a
+  connector may cross pieces that hold fixes, eval:gate's arms include the
+  rule.
+- **F6, F7, F9, F10:** #21993 in `REFERENCE.kept`; tests for a connector
+  against its digitised way, numeric and text node ids through a connector,
+  the first run's own piece, a tie, a kept 2-fix run, and 30m against 31m
+  in metres (a new `CONNECTOR_M` fails a test on purpose); loop pieces a
+  stated limit in the header.
+Verified: backend `npm test` 630 of 630, typecheck clean; eval:passage
+PASS with every number as before (24 runs, 18 witnessed, 0 denied, 12
+lines, nothing lost); eval:gate identical to the critic's run on
+`b020810`; 19 of 19 mutants killed by `npm test`, each by the test
+written for it, and 2 eval mutants (slices ignored, a directed graph) make
+eval:passage fail. Evidence: `passage-rule/fixes/` in the scratchpad.
+
+**The review, 2026-12-06: FAIL (round 1 of 1).**
 Julian said "review it". The critic (round 1; medium's cap is one round) cost
 401k in 103 tool calls against 200k budgeted: 10 mutants through `npm test`,
 7 of them through `eval:passage` too, and the real processSession over all 51
@@ -96,19 +137,15 @@ never this block's reasoning. Budget it at about 200k (the
 budget-calibration memory).
 
 **Next, in order, each on Julian's word:**
-1. Fix F1 to F4 and the nits: about 180k (40% of the critic, the calibration
-   memory): the slice-aware graph with its tests, the parity test, the
-   overlap test, the docs; then `npm test`, `eval:passage`, `eval:gate`,
-   and the critic's own reproductions as the acceptance test (its probe
-   refuses the capped flicker; M1 to M3 and M6 to M9 killed by `npm test`).
-   The round cap is reached: a second critic only if Julian asks (about 400k
-   by this one).
-2. A fresh `npm run backup` (the newest, 2026-11-28, predates rides 90 and
+1. A fresh `npm run backup` (the newest, 2026-11-28, predates rides 90 and
    91; `rebuild-model` cannot be undone), then `npm run verify-rebuild`, a
    rebuild in a rolled-back transaction, to see processSession's own result.
-3. Merge to `main` (`backend/**` deploys; poll `/health` alone until builtAt
+2. Merge to `main` (`backend/**` deploys; poll `/health` alone until builtAt
    changes), then `npm run rebuild-model` from `main`, then `GET /segments`
-   live and the lines at Costilla and Weber in the app.
+   live and the lines at Costilla and Weber in the app. Expected after it:
+   eval:coverage's stored-model control differs by the rule's lines too (it
+   replays the gate alone; a printed warning, not a failure, already 975
+   against 970 lines before the rule).
 
 **Evidence**, in the scratchpad of session `e24d4bb5`:
 `C:/Users/Julian/AppData/Local/Temp/claude/c--Users-Julian-Documents-GitHub-CyclingDataApp/e24d4bb5-018e-46b7-89ee-9dee82f392bf/scratchpad/passage-rule/` (`eval-passage-final.out`, `mutate.mjs`,
@@ -678,6 +715,18 @@ failures in 25 runs on code that change did not touch, one in
 `src/routes/requestTrace.test.ts` ("stages run in parallel keep their own
 spans..."; C:/Users/Julian/AppData/Local/Temp/claude/c--Users-Julian-Documents-GitHub-CyclingDataApp/e24d4bb5-018e-46b7-89ee-9dee82f392bf/scratchpad/pool-tls/critique/probes/npmtest-fail-9.txt), the other
 not captured. CLAUDE.md says gate tests are never flaky. About 20k to find.
+
+`buildEndAdjacency` (segmentMatcher.ts) keys the slices of a capped run by
+way and node pair in either order, so a closed way cut at two nodes (two
+runs between the same nodes, one each way round) becomes one family with two
+slice 0s: 55 such families in the network (2026-12-06; Dolomite Drive
+#34498 one way, #34499 to #34501 back). Ordered by piece_index, the
+one-piece run reads as ending at a cut, so the streets at that node lose it
+as a neighbour, and which slice 0 is joined to slice 1 depends on the order
+the rows arrive in. No stored run has touched one. The passage rule keys by
+order and keeps the two apart (`pieceEnds`); eval:passage's ENDS check
+leaves their pieces out. The fix is the same keying in the matcher, about
+30k with a test.
 
 The linker's measuring tools have no tests. `context/backlog.html` (artifact
 "Trail Fidelity Backlog") is still behind the code: its framing of GPS altitude
@@ -1249,8 +1298,7 @@ to delete, and so are `press-hold-plan`, `path-route`, `path-route-live`,
 `database-backup`, `backup-fixes-notes`, `notes-before-compact`,
 `supabase-rls`, `supabase-check-notes`, `pool-tls` and `pocket-ride-gaps`.
 **In flight: `passage-rule`** (the IN FLIGHT block at the top of NEXT):
-built; the cold critic FAILED it (4 blocking findings, reproduced); not
-fixed, not deployed. `pool-tls` is merged and
+built, reviewed (the cold critic failed it) and fixed; not deployed. `pool-tls` is merged and
 deployed (2026-11-28, `d22b39d`'s
 build, builtAt 2026-11-29T02:32:50.718Z UTC: the database connection
 encrypted and checked, step 5). Migration 004 is applied and `supabase-rls`
@@ -1285,11 +1333,9 @@ database is awake (a free project pauses after about a week idle).
   order: no ride since 2026-10-11, keeping the database warm helps only on a
   ride, and a paused database blanks the whole map. Also Supabase's
   "Enforce SSL" switch (step 5, about 10k);
-- the passage rule (the IN FLIGHT block at the top of NEXT): built on
-  `passage-rule`; the cold critic FAILED it (4 blocking findings,
-  reproduced); next his OK for the fixes (about 180k, no second critic
-  unless he asks), then for the backup, `verify-rebuild`, the deploy and
-  `rebuild-model`;
+- the passage rule (the IN FLIGHT block at the top of NEXT): built,
+  reviewed and fixed on `passage-rule`; next his OK for the backup,
+  `verify-rebuild`, the deploy and `rebuild-model`;
 - the elevation readout beside the scrub dot: Julian chose (2026-11-01) the
   height alone in a label beside the dot, the card unchanged, solo with one
   critic. Which height waits on his "B": our profile set once per selection
