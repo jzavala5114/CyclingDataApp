@@ -10,7 +10,8 @@ import {
 } from "./traceOutAndBack.js";
 import { MAX_ACCURACY_M } from "../services/segmentMatcher.js";
 import { MIN_PASS_M, RETRACE_M } from "../services/segmentPasses.js";
-import { cornerRide } from "../services/syntheticCorner.js";
+import { cornerRide, mergedRuns, rideClient, type CornerOptions } from "../services/syntheticCorner.js";
+import { processSession } from "../services/sessionProcessor.js";
 import type { Segment, SessionSample } from "../types/index.js";
 
 // The pass ledger decides which matcher defect is worth fixing, so a wrong
@@ -404,4 +405,40 @@ test("a corner run of two fixes is not drawn, even through a passage", () => {
   const on = traceSession(1, samples, segments, { keepOneWay: true });
   assert.ok(!on.drawn.has("2|forward"), [...on.drawn].join(","));
   assert.ok(on.drawn.has("1|forward") && on.drawn.has("3|forward"), [...on.drawn].join(","));
+});
+
+test("PARITY: production and the evals' replay keep the same passage runs, corner by corner", async () => {
+  // The rule runs in two places: processSession, which writes the map, and
+  // traceSession, which the evals replay. Either could be handed its own
+  // options and every other test would pass, so each corner below goes through
+  // both and they must keep the runs named here. The real matcher splits every
+  // corner. The connector corners lose every fix on a piece before the corner
+  // piece and wait 34s inside that gap, as at ride 91's light: the passage has
+  // to cross the connector with no fix on it, and link across about 40s.
+  const corners: Array<[string, CornerOptions, string[]]> = [
+    ["the corner, direct", {}, ["2|forward"]],
+    ["two fixes on the corner piece", { turnAtM: 115 }, []],
+    ["a 20m connector and a 40s link", { connectorM: 20, waitS: 34 }, ["2|forward"]],
+    ["a 30m connector, CONNECTOR_M itself", { connectorM: 30, waitS: 34 }, ["2|forward"]],
+    ["a 35m connector, past CONNECTOR_M", { connectorM: 35, waitS: 34 }, []],
+    ["a link longer than the stitch window", { connectorM: 20, waitS: 44 }, []],
+  ];
+  for (const [name, options, expected] of corners) {
+    const { samples, segments } = cornerRide(options);
+    const off = traceSession(1, samples, segments, { keepOneWay: true, passage: false });
+    const trace = traceSession(1, samples, segments, { keepOneWay: true });
+    const { client, statements } = rideClient(samples, segments);
+    const result = await processSession(client, 1);
+    const written = mergedRuns(statements);
+
+    // The corner is the one each case describes: the gate alone drops the
+    // corner piece, and no run of any length lands on the connector.
+    assert.ok(!off.drawn.has("2|forward"), `${name}: the gate alone drew the corner piece`);
+    assert.ok(![...written, ...result.discards.map((d) => `${d.segmentId}|`)].some((k) => k.startsWith("4|")), `${name}: a run landed on the connector`);
+
+    const replayed = trace.runs.filter((r) => r.throughPassage).map((r) => `${r.segmentId}|${r.direction}`);
+    assert.deepEqual(replayed, expected, `${name}: traceSession`);
+    assert.equal(result.passageRuns, expected.length, `${name}: processSession`);
+    assert.deepEqual(new Set(written), trace.drawn, `${name}: what each draws`);
+  }
 });

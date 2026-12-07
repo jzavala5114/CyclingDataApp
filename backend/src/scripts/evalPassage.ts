@@ -6,7 +6,9 @@ import { RETRACE_M } from "../services/segmentPasses.js";
 import { loadRideContext, traceSession, type DrawnRun } from "./traceOutAndBack.js";
 import { byVerdict, evidenceFor, type LineEvidence, type SessionBuf } from "./enumerateHeadingLines.js";
 import { judgeAdmitted, type RunVerdict } from "./evalTraversalGate.js";
-import type { SessionSample } from "../types/index.js";
+import { buildEndAdjacency, ENDPOINT_SNAP_M } from "../services/segmentMatcher.js";
+import { pieceEnds } from "../services/passageRule.js";
+import type { Segment, SessionSample } from "../types/index.js";
 
 // Does the passage rule (services/passageRule.ts) only add ground that was
 // ridden? Every usable ride is replayed twice through traceSession, the gate
@@ -17,7 +19,11 @@ import type { SessionSample } from "../types/index.js";
 //
 // FAIL when any of these holds:
 //   - ride 91, the case the rule was built for, does not come out as measured:
-//     Costilla #29808 and Weber-south #10248 kept, Weber-north #8098 refused;
+//     Costilla #29808, Weber-south #10248 and South Nevada #21993 kept,
+//     Weber-north #8098 refused;
+//   - in any ride's network, the rule and the matcher's buildEndAdjacency
+//     disagree on which pieces meet (ENDS: the rule mirrors the matcher's
+//     capped-run slicing, see pieceEnds);
 //   - a run or a line the gate draws on its own is not drawn with the rule;
 //   - the witness denies a run the rule keeps (a pass that long would have been
 //     seen);
@@ -42,7 +48,48 @@ export const KNOWN_TURNS = new Map<string, string>([
   ],
 ]);
 
-const REFERENCE = { sessionId: 91, kept: [29808, 10248], refused: [8098] };
+// South Nevada #21993 (22.9m of 45) is the third run the rule keeps on ride
+// 91, and the one that needs a connector run against its digitised way.
+const REFERENCE = { sessionId: 91, kept: [29808, 10248, 21993], refused: [8098] };
+
+/** Where the rule and the matcher's buildEndAdjacency disagree about which
+ * pieces meet, end by end, in one ride's network. The rule mirrors the
+ * matcher's slicing (pieceEnds), so any disagreement is drift. The pieces of a
+ * closed way cut at two nodes are left out on both sides: the matcher keys a
+ * family by way and node pair in either order and so joins its two runs, which
+ * the rule keeps apart on purpose. */
+export function endsDisagree(segments: readonly Segment[]): { compared: number; leftOut: number; disagree: string[] } {
+  const ends = pieceEnds(segments);
+  const atNode = new Map<string, number[]>();
+  for (const s of segments) {
+    const { start, end } = ends.get(s.id)!;
+    for (const node of new Set([start, end])) {
+      const ids = atNode.get(node);
+      if (ids) ids.push(s.id);
+      else atNode.set(node, [s.id]);
+    }
+  }
+  const pairOf = (s: Segment) => `${s.osmWayId}|${[String(s.startNodeId), String(s.endNodeId)].sort().join("|")}`;
+  const ways = new Map<string, Set<string>>();
+  for (const s of segments) {
+    const seen = ways.get(pairOf(s));
+    if (seen) seen.add(`${s.startNodeId}>${s.endNodeId}`);
+    else ways.set(pairOf(s), new Set([`${s.startNodeId}>${s.endNodeId}`]));
+  }
+  const closed = new Set(segments.filter((s) => ways.get(pairOf(s))!.size > 1).map((s) => s.id));
+  const matcher = buildEndAdjacency([...segments], ENDPOINT_SNAP_M);
+  const list = (ids: Iterable<number>) => [...ids].filter((id) => !closed.has(id)).sort((a, b) => a - b).join(",");
+  const disagree: string[] = [];
+  for (const s of segments) {
+    if (closed.has(s.id)) continue;
+    for (const which of ["start", "end"] as const) {
+      const rule = list(atNode.get(ends.get(s.id)![which])!.filter((id) => id !== s.id));
+      const theirs = list(matcher.get(s.id)![which]);
+      if (rule !== theirs) disagree.push(`#${s.id} ${which}: rule meets ${rule || "nothing"}, matcher ${theirs || "nothing"}`);
+    }
+  }
+  return { compared: segments.length - closed.size, leftOut: closed.size, disagree };
+}
 
 /** Lines the witness found to be real ground the gate alone never draws, when
  * the rule was measured (2026-12-06). They are the rule's payoff: a change that
@@ -70,10 +117,15 @@ async function main(): Promise<void> {
   const lostRuns: DrawnRun[] = [];
   let reference: DrawnRun[] | null = null;
   let done = 0;
+  const ends = { compared: 0, leftOut: 0, disagree: [] as string[] };
 
   for (const session of usable) {
     const { samples, segments } = await loadRideContext(client, session.id);
     if (!samples.length) continue;
+    const e = endsDisagree(segments);
+    ends.compared += e.compared;
+    ends.leftOut += e.leftOut;
+    ends.disagree.push(...e.disagree.map((d) => `ride ${session.id} ${d}`));
     for (const s of segments) {
       lengths.set(s.id, s.lengthM);
       names.set(s.id, s.streetName ?? s.kind);
@@ -106,6 +158,13 @@ async function main(): Promise<void> {
       `   ${refOk ? "OK" : `FAIL: wanted ${REFERENCE.kept.map((id) => `#${id}`).join(" and ")} kept, ${REFERENCE.refused.map((id) => `#${id}`).join(", ")} refused`}`,
   );
   if (!refOk) failures.push(`ride ${REFERENCE.sessionId} did not come out as measured`);
+
+  console.log(
+    `ENDS: pieces the rule and buildEndAdjacency say meet, over ${ends.compared} pieces in every ride's box ` +
+      `(${ends.leftOut} of closed ways left out): ${ends.disagree.length ? `${ends.disagree.length} DISAGREE` : "the same"}`,
+  );
+  for (const d of ends.disagree.slice(0, 5)) console.log(`  ${d}`);
+  if (ends.disagree.length) failures.push(`${ends.disagree.length} piece end(s) where the rule and the matcher disagree on what meets`);
 
   const of = (v: RunVerdict) => added.filter((a) => a.verdict === v);
   const tally = (list: Array<{ run: DrawnRun }>) => `${list.length} (${metres(list.reduce((n, a) => n + a.run.coveredM, 0))}m)`;

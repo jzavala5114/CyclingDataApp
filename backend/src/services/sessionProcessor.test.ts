@@ -4,8 +4,8 @@ import type { PoolClient } from "pg";
 import { collectAnchorResiduals, mergeRuns, processSession } from "./sessionProcessor.js";
 import { savePassBuckets } from "./elevationAggregator.js";
 import { demKey } from "./demElevation.js";
-import { cornerRide } from "./syntheticCorner.js";
-import type { Direction, Segment, SessionSample } from "../types/index.js";
+import { cornerRide, mergedRuns, rideClient } from "./syntheticCorner.js";
+import type { Direction, Segment } from "../types/index.js";
 
 // Gate tests for the half of the anchor that `anchorFit.test.ts` cannot reach.
 //
@@ -189,29 +189,8 @@ test("a run with no buckets writes no pass rows, rather than a statement with no
 });
 
 // -- processSession applies the passage rule ----------------------------------
-
-// Answers processSession's reads from a synthetic ride, every terrain height
-// from the cache so nothing is fetched, and records every statement.
-function rideClient(samples: SessionSample[], segments: Segment[]) {
-  const statements: Array<{ text: string; values: unknown[] }> = [];
-  let nextId = 9000;
-  const client = {
-    query: async (text: string, values: unknown[] = []) => {
-      statements.push({ text, values });
-      if (/from session_samples/.test(text)) return { rows: samples };
-      if (/from segments\s+where geom && ST_MakeEnvelope/i.test(text)) return { rows: segments };
-      if (/from segment_dem_elevations/.test(text)) {
-        const [ids, dirs, dists] = values as [number[], string[], number[]];
-        return { rows: ids.map((id, i) => ({ segment_id: id, direction: dirs[i], distance_m: dists[i], elevation_m: 1800 })) };
-      }
-      if (/insert into session_segment_matches/.test(text)) return { rows: [{ id: nextId++ }] };
-      return { rows: [] };
-    },
-  };
-  return { client: client as unknown as PoolClient, statements };
-}
-const matchedSegments = (statements: Array<{ text: string; values: unknown[] }>) =>
-  statements.filter((s) => /insert into session_segment_matches/.test(s.text)).map((s) => s.values[1]);
+// That it applies it exactly as traceSession does is the parity test in
+// scripts/traceOutAndBack.test.ts.
 
 test("THE PASSAGE RULE IS APPLIED: the corner piece the gate dropped is merged, in ride order", async () => {
   // syntheticCorner: First Street #1 kept, the corner piece #2 dropped by the
@@ -219,7 +198,7 @@ test("THE PASSAGE RULE IS APPLIED: the corner piece the gate dropped is merged, 
   const { samples, segments } = cornerRide();
   const { client, statements } = rideClient(samples, segments);
   const result = await processSession(client, 1);
-  assert.deepEqual(matchedSegments(statements), [1, 2, 3]);
+  assert.deepEqual(mergedRuns(statements), ["1|forward", "2|forward", "3|forward"]);
   assert.equal(result.passageRuns, 1);
   assert.equal(result.matchedRuns, 3);
   assert.equal(result.discardedRuns, 0);
@@ -230,7 +209,7 @@ test("a corner run of two fixes stays a discard, and the kept runs merge as befo
   const { samples, segments } = cornerRide({ turnAtM: 115 });
   const { client, statements } = rideClient(samples, segments);
   const result = await processSession(client, 1);
-  assert.deepEqual(matchedSegments(statements), [1, 3]);
+  assert.deepEqual(mergedRuns(statements), ["1|forward", "3|forward"]);
   assert.equal(result.passageRuns, 0);
   assert.equal(result.discardedRuns, 1);
   assert.deepEqual(result.discards.map((d) => d.segmentId), [2]);

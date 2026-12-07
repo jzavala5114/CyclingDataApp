@@ -32,6 +32,13 @@ import type { Segment, SessionSample } from "../types/index.js";
 // witness runs at RETRACE_M = 15m, its own floor, while each arm sets only the
 // gate, so the witness never moves with the thing being swept.
 //
+// Every arm, the shipped one included, replays through traceSession with the
+// passage rule on (services/passageRule.ts), as processSession applies it: an
+// arm is a gate plus the rule. The shipped arm's covered
+// distance moved with it (270.28km with the gate alone, 270.54km with the
+// rule); `npm run eval:passage` measures the rule itself against the gate
+// alone.
+//
 // Each arm is read against the shipped gate, twice:
 //   RUNS it admits that the shipped gate does not, each one
 //     witnessed     a pass on that segment, that way, overlaps the run in time

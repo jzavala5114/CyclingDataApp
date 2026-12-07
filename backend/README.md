@@ -434,17 +434,34 @@ made on short pieces near a junction splits into runs too short for either,
 so the turn was never drawn: ride 91 lost Costilla and Weber that way. The
 rule keeps the runs the gate dropped between two it kept when they chain from
 one to the other through the network, each leaving by the node the one before
-it arrived at (or reaching it through at most 30 m of network with no fixes),
-within the stitch window; a run of two fixes or fewer is never kept, and an
-out-and-back counts when the ride comes back through the node it turned at
-(ride 82 on Chamberlain). `processSession` and `traceSession` call the
-same function, so every eval that replays rides sees what production draws.
+it arrived at, or reaching it across at most 30 m of other pieces, within the
+stitch window and never starting before the one before it has ended; a run of
+two fixes or fewer is never kept, and an out-and-back counts when the ride
+comes back through the node it turned at (ride 82 on Chamberlain). The slices
+of a capped run meet at their cuts, as the matcher's `buildEndAdjacency` has
+them, not at the run's end nodes, which every slice carries.
+
+Who sees the rule: `processSession`, which writes the map, and `traceSession`,
+which eval:passage, eval:gate, eval:heading, eval:heading-lines, eval:tangent
+and eval:spikes replay (with the rule on unless an arm turns it off), call the
+same function, and a parity test runs synthetic corners through both. On the 51 usable rides (2026-12-06)
+the two keep the same number of runs through a passage on every ride, but
+traceSession still skips production's speed filter (`rejectImpossibleSpeeds`),
+so 5 rides replay some kept runs differently (ride 42 the most: 75 runs
+written, 80 drawn). Six replays apply the gate alone, with no passage rule:
+eval:linker, eval:coverage, eval:quality, eval:mixing, eval:smoothing and
+diagnose-holes. And production draws an admitted run through the clamp to a
+join, as it does any kept run, so it writes more than the eval's raw extents:
+452.7 m for the 24 runs the rule adds, against 263.2 m raw.
+
 The eval replays every usable ride with the gate alone and with the rule, and
 judges what the rule adds with eval:gate's witness (`findPasses` at 15 m,
 which never reads the rule). It exits 1 unless ride 91 comes out as measured
-(#29808 and #10248 kept, #8098 refused), nothing the gate draws is lost, the
-witness denies none of the added runs, and every line it calls a phantom is in
-`KNOWN_TURNS` with the inspection that cleared it.
+(#29808, #10248 and #21993 kept, #8098 refused), the rule and
+`buildEndAdjacency` agree on which pieces meet in every ride's network,
+nothing the gate draws is lost, the witness denies none of the added runs,
+every line it calls a phantom is in `KNOWN_TURNS` with the inspection that
+cleared it, and every line in `EXPECTED_REAL` is drawn.
 
 `npm run eval:quality` reports three numbers, all asked of buckets rather than
 raw samples, because the anchor correction is applied on the way into a bucket

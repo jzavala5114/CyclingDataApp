@@ -1,14 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CONNECTOR_M, passageAdmits, TINY_RUN_FIXES, type NetworkPiece, type PassageRun } from "./passageRule.js";
-import type { Direction } from "../types/index.js";
+import { CONNECTOR_M, passageAdmits, pieceEnds, TINY_RUN_FIXES, type NetworkPiece, type PassageRun } from "./passageRule.js";
+import { buildEndAdjacency } from "./segmentMatcher.js";
+import type { Direction, Segment } from "../types/index.js";
 
 // Ride 91's corner, as network: the north diagonal (1) ends at b, whose 22m leg
 // (2) reaches Costilla at c; Costilla (3) runs c to the junction j; Weber north
 // (4) runs j to n, Weber south (5) runs s to j; a 28m Pueblo piece (6) runs s
-// to p, where the south diagonal (7) starts.
-const piece = (id: number, from: string, to: string, lengthM: number): NetworkPiece => ({
-  id, startNodeId: from, endNodeId: to, lengthM,
+// to p, where the south diagonal (7) starts. Each piece is a whole OSM way
+// unless a test says otherwise.
+const piece = (id: number, from: string, to: string, lengthM: number, osmWayId = id, pieceIndex = 0): NetworkPiece => ({
+  id, osmWayId, pieceIndex, startNodeId: from, endNodeId: to, lengthM,
 });
 const corner = (legM = 22): NetworkPiece[] => [
   piece(1, "a", "b", 140),
@@ -47,11 +49,14 @@ test("a gap longer than the stitch window breaks the passage, and nothing is kep
   assert.deepEqual(admitted(runs), []);
 });
 
-test("BOUNDARY: a connector of exactly CONNECTOR_M links, a metre more does not", () => {
-  assert.deepEqual(admitted(ride91(), corner(CONNECTOR_M)), [1, 3]);
+test(`BOUNDARY: a 30m connector links, 31m does not (CONNECTOR_M is ${CONNECTOR_M})`, () => {
+  // In metres, not in terms of the constant, so that moving CONNECTOR_M fails
+  // here: a new value is a decision to measure with eval:passage first. Ride 91
+  // needs 28m (the Pueblo piece below).
+  assert.deepEqual(admitted(ride91(), corner(30)), [1, 3]);
   // Without the leg nothing reaches Costilla, and Weber south is two pieces
   // from the diagonal, so the whole turn goes.
-  assert.deepEqual(admitted(ride91(), corner(CONNECTOR_M + 1)), []);
+  assert.deepEqual(admitted(ride91(), corner(31)), []);
 });
 
 test("tiny runs are never kept, even when they are all there is", () => {
@@ -179,4 +184,178 @@ test("when two chains reach the next kept run, the one keeping more runs wins", 
     run(33, "forward", 32, 52, 20, true),
   ];
   assert.deepEqual(admitted(runs, network), [1, 2]);
+});
+
+test("on a tie between two chains, the one through the earlier run wins", () => {
+  // X and Y are parallel pieces from b to c, each run keeps one, and nothing
+  // says which was ridden. The choice is pinned so that changing it is a
+  // decision, not an accident.
+  const network = [piece(100, "a", "b", 100), piece(101, "b", "c", 40), piece(102, "b", "c", 40), piece(103, "c", "d", 100)];
+  const runs = [
+    run(100, "forward", 0, 10, 10, true),
+    run(101, "forward", 11, 15, 4), // X
+    run(102, "forward", 16, 20, 4), // Y
+    run(103, "forward", 21, 40, 15, true),
+  ];
+  assert.deepEqual(admitted(runs, network), [1]);
+});
+
+test("a kept run of two fixes still closes a passage", () => {
+  // The gate kept two fixes 30m apart on a 40m piece. The dropped run before it
+  // reaches it; nothing reaches the kept run after it, 40m on.
+  const network = [piece(110, "a", "b", 100), piece(111, "b", "c", 40), piece(112, "c", "d", 40), piece(113, "d", "e", 100)];
+  const runs = [
+    run(110, "forward", 0, 10, 10, true),
+    run(111, "forward", 11, 15, 4),
+    run(112, "forward", 16, 22, TINY_RUN_FIXES, true),
+    run(113, "forward", 23, 40, 15, true),
+  ];
+  assert.deepEqual(admitted(runs, network), [1]);
+});
+
+test("a link may not turn round on the first run's own piece either", () => {
+  // A 20m piece ridden a to b, then a run starting back at a: reaching it means
+  // riding the same piece back, unseen.
+  const network = [piece(90, "a", "b", 20), piece(91, "a", "c", 40), piece(92, "c", "d", 100)];
+  const runs = [
+    run(90, "forward", 0, 4, 5, true),
+    run(91, "forward", 5, 9, 4),
+    run(92, "forward", 10, 30, 15, true),
+  ];
+  assert.deepEqual(admitted(runs, network), []);
+});
+
+test("a connector is crossed against the way it was digitised: the graph has no one-way streets", () => {
+  // Ride 91's leg, digitised from Costilla up to the diagonal instead.
+  const network = corner().map((p) => (p.id === 2 ? piece(2, "c", "b", 22) : p));
+  assert.deepEqual(admitted(ride91(), network), [1, 3]);
+});
+
+test("node ids link whether they arrive as numbers or as text, through a connector too", () => {
+  // Ride 91 with numeric node ids, then with the leg's ids as text while the
+  // pieces it joins carry numbers: a bigint can arrive either way.
+  const ids: Record<string, number> = { a: 1, b: 2, c: 3, j: 4, n: 5, s: 6, p: 7, q: 8 };
+  const numeric = corner().map((p) => ({ ...p, startNodeId: ids[p.startNodeId]!, endNodeId: ids[p.endNodeId]! }));
+  assert.deepEqual(admitted(ride91(), numeric), [1, 3]);
+  const mixed = numeric.map((p) => (p.id === 2 ? { ...p, startNodeId: "2", endNodeId: "3" } : p));
+  assert.deepEqual(admitted(ride91(), mixed), [1, 3]);
+});
+
+// -- time order ---------------------------------------------------------------
+
+test("a dropped run inside a stitched kept run's span is a flicker, not a passage", () => {
+  // Ride 51's shape: the stitcher joined a kept run's fragments across three
+  // fixes on another course, so the kept run ends 18s after the dropped run
+  // starts. The network alone would chain all three.
+  const network = [piece(60, "a", "b", 100), piece(61, "b", "c", 40), piece(62, "c", "d", 100)];
+  const runs = [
+    run(60, "forward", 0, 30, 25, true),
+    run(61, "forward", 12, 14, 3),
+    run(62, "forward", 31, 50, 15, true),
+  ];
+  assert.deepEqual(admitted(runs, network), []);
+});
+
+test("BOUNDARY: a run starting the second the one before it ends links, a second earlier does not", () => {
+  const network = [piece(60, "a", "b", 100), piece(61, "b", "c", 40), piece(62, "c", "d", 100)];
+  const runs = (startS: number) => [
+    run(60, "forward", 0, 10, 10, true),
+    run(61, "forward", startS, 14, 4),
+    run(62, "forward", 15, 35, 15, true),
+  ];
+  assert.deepEqual(admitted(runs(10), network), [1]);
+  assert.deepEqual(admitted(runs(9), network), []);
+});
+
+// -- capped runs: slices meet at their cuts, not at the run's end nodes -------
+
+// Way 50 from node s to node e, capped into three 150m slices that all carry s
+// and e, as the importer stores them.
+const capped = (): NetworkPiece[] => [
+  piece(51, "s", "e", 150, 50, 0),
+  piece(52, "s", "e", 150, 50, 1),
+  piece(53, "s", "e", 150, 50, 2),
+];
+
+test("CAPPED RUN: between two kept slices, a run the right way on the middle slice is kept", () => {
+  const runs = [
+    run(51, "forward", 0, 30, 30, true),
+    run(52, "forward", 31, 36, 5),
+    run(53, "forward", 37, 67, 30, true),
+  ];
+  assert.deepEqual(admitted(runs, capped()), [1]);
+});
+
+test("CAPPED RUN: a wrong-way run on the middle slice is refused, as on any street", () => {
+  // Read as stored, the middle slice runs s to e like the others: the kept run
+  // before it leaves by e, where a backward run on it enters, and the backward
+  // run leaves by s, where the kept run after it enters. Ride 51 put three fixes
+  // the wrong way on BeaUTEiful Loop #47420, a middle slice.
+  const runs = [
+    run(51, "forward", 0, 30, 30, true),
+    run(52, "backward", 31, 33, 3),
+    run(53, "forward", 34, 64, 30, true),
+  ];
+  assert.deepEqual(admitted(runs, capped()), []);
+});
+
+test("a slice missing from a capped run is a gap: the slices either side do not meet", () => {
+  // Slice 1 was under MIN_SEGMENT_M and never stored, so slice 0's far cut and
+  // slice 2's near cut are 150m apart on the ground.
+  const network = [piece(51, "s", "e", 150, 50, 0), piece(53, "s", "e", 150, 50, 2), piece(54, "e", "x", 100)];
+  const runs = [
+    run(51, "forward", 0, 30, 30, true),
+    run(53, "forward", 31, 36, 5),
+    run(54, "forward", 37, 60, 20, true),
+  ];
+  assert.deepEqual(admitted(runs, network), []);
+});
+
+test("a closed way cut at two nodes is two runs: the slices of one never meet the other", () => {
+  // Way 70 runs u to v as one piece (#71) and back v to u as three slices (#72
+  // to #74), as Dolomite Drive does. Keyed by way and node pair alone, the two
+  // would be one family, and #71's end at v would read as a cut.
+  const network = [
+    piece(71, "u", "v", 60, 70, 0),
+    piece(72, "v", "u", 150, 70, 0),
+    piece(73, "v", "u", 150, 70, 1),
+    piece(74, "v", "u", 150, 70, 2),
+  ];
+  const runs = [
+    run(71, "forward", 0, 12, 12, true),
+    run(72, "forward", 13, 18, 5),
+    run(73, "forward", 19, 49, 30, true),
+  ];
+  assert.deepEqual(admitted(runs, network), [1]);
+});
+
+test("pieces meet where the matcher's buildEndAdjacency says they do", () => {
+  // Numeric node ids, as Segment rows carry them: way 80 from node 1 to node 2
+  // capped into slices 0, 1 and 3 (2 was dropped), a street ending at node 1,
+  // one leaving node 2, and one touching nothing.
+  const network: NetworkPiece[] = [
+    { id: 81, osmWayId: 80, pieceIndex: 0, startNodeId: 1, endNodeId: 2, lengthM: 150 },
+    { id: 82, osmWayId: 80, pieceIndex: 1, startNodeId: 1, endNodeId: 2, lengthM: 150 },
+    { id: 84, osmWayId: 80, pieceIndex: 3, startNodeId: 1, endNodeId: 2, lengthM: 150 },
+    { id: 85, osmWayId: 85, pieceIndex: 0, startNodeId: 3, endNodeId: 1, lengthM: 40 },
+    { id: 86, osmWayId: 86, pieceIndex: 0, startNodeId: 2, endNodeId: 4, lengthM: 40 },
+    { id: 87, osmWayId: 87, pieceIndex: 0, startNodeId: 5, endNodeId: 6, lengthM: 40 },
+  ];
+  const ends = pieceEnds(network);
+  const meets = (id: number, which: "start" | "end") =>
+    network
+      .filter((q) => q.id !== id && [ends.get(q.id)!.start, ends.get(q.id)!.end].includes(ends.get(id)![which]))
+      .map((q) => q.id)
+      .sort((x, y) => x - y);
+  const matcher = buildEndAdjacency(network as unknown as Segment[], 0);
+  for (const p of network) {
+    for (const which of ["start", "end"] as const) {
+      assert.deepEqual(meets(p.id, which), [...matcher.get(p.id)![which]].sort((x, y) => x - y), `#${p.id} ${which}`);
+    }
+  }
+  // And the cuts are where the slices say: 81 meets 82, 82 meets nothing past
+  // its far cut, 84 meets the street leaving node 2.
+  assert.deepEqual(meets(81, "end"), [82]);
+  assert.deepEqual(meets(82, "end"), []);
+  assert.deepEqual(meets(84, "end"), [86]);
 });
