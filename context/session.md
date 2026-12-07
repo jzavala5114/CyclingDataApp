@@ -12,7 +12,7 @@ stale.
 
 ## NEXT, IN ORDER
 
-### IN FLIGHT, 2026-12-06: the passage rule, built and tested, NOT reviewed, NOT deployed
+### IN FLIGHT, 2026-12-06: the passage rule, built; the cold critic FAILED it (4 blocking findings, all reproduced); NOT fixed, NOT deployed
 
 **Branch `passage-rule`**, pushed, unmerged: `b020810`. Julian asked for it
 ("build rule 1"). The design and the measurement behind it: "Ride 91", under
@@ -38,10 +38,44 @@ ground (`EXPECTED_REAL`), 5 next door, 1 phantom (`KNOWN_TURNS`: Costilla
 fail. A same-piece ban added mid-build removed Chamberlain's real line; it was
 reverted, and `EXPECTED_REAL` now guards that line.
 
-**Where it stopped, 2026-12-06: checkpoint 1.** About 160k spent of the 470k
-estimate (build 150k, critic and its fixes 270k, production steps 70k; the
-300k first quoted to Julian left out the critic, and the triage said so).
-Julian has not yet said whether to run the critic: ask, or act on "review it".
+**Where it stopped, 2026-12-06: checkpoint 2, the critic's verdict: FAIL.**
+Julian said "review it". The critic (round 1; medium's cap is one round) cost
+401k in 103 tool calls against 200k budgeted: 10 mutants through `npm test`,
+7 of them through `eval:passage` too, and the real processSession over all 51
+rides. Must-holds 1, 3 and 6 pass; 2, 4, 5 and 7 fail. Verdict and evidence:
+`passage-rule/critique/round-1/verdict.md`; the builder's re-runs of its
+reproductions: `passage-rule/critique/repro/`. All four blockers reproduced:
+- **F1, a bug in the rule.** Every slice of a capped run carries the whole
+  run's end nodes (the comment above `buildEndAdjacency` says so; #47419 to
+  #47422 all read 549670053 to 10019512866), and `passageRule.ts` reads them
+  as the slice's own ends. Between two kept slices of one run, a wrong-way
+  run of 3 or more fixes chains and a right-way dropped run cannot; both
+  callers draw the wrong-way one, a phantom
+  (`round-1/capped-flicker.mts`, re-run identical). Slices hold 71.4% of
+  stored runs. Ride 51 has the shape on #47420 (17:44:54), refused only by
+  the overlap bound. A slice-aware graph (cut nodes shared only by
+  consecutive piece_index, as `buildEndAdjacency` joins them) admits the
+  same runs on all 51 rides (`round-1/variants-probe-slice-aware.out`).
+- **F2.** Either caller can drift unseen: `{ connectorM: 0 }` or
+  `{ windowS: 15 }` passed in processSession survives all 617 tests (re-run)
+  and `eval:passage`, which replays traceSession only. Fix: one parity test
+  through both callers, with a link through a connector and a gap near 45s.
+- **F3.** Deleting `|| gapS < -OVERLAP_TOLERANCE_S` survives all 617 tests
+  (re-run); `eval:passage` then FAILs (ride 51's #47420 forward, denied).
+  Negative gaps come from stitching, a kept run spanning a dropped one, not
+  from a shared instant as the comment says. Fix: a unit test and the comment.
+- **F4.** README "every eval that replays rides sees what production draws"
+  is false: traceSession skips the speed filter (merged runs differ on 5 of
+  51 rides; the rule decides the same on all 51), and six replays apply the
+  gate alone (`evalLinkerFold`, `evalCoverageClamp`, `evalModelQuality`,
+  `evalSmoothingLag`, `evalMixing`, `diagnoseHoles`). Fix the wording.
+- Nits F5 to F9 and stated limit F10 (loop pieces, entry equals exit) are in
+  the verdict; F6 asks for #21993 in `REFERENCE.kept` (a directed graph
+  loses it and passes).
+- **Reported, not failed:** the clamp makes production write 452.7m for the
+  24 runs where the eval measured 263.2m (20 widened; Weber #10248 18.2m to
+  45.8m, ridden), and the 5 next-door lines 78.5m of duplicate paint, not
+  50.3m (`round-1/clamp-tally.out`, the critic's, not re-run).
 
 **Before runs**, 2026-12-07 02:59 UTC by Railway's clock, production on
 builtAt 2026-11-29T02:32:50.718Z with `/health` showing 4 verified
@@ -62,10 +96,13 @@ never this block's reasoning. Budget it at about 200k (the
 budget-calibration memory).
 
 **Next, in order, each on Julian's word:**
-1. The cold critic (medium: one round; about 200k, plus fixes of about 40% of
-   it), attacker brief; its rubric is the measurement's own criteria: no
-   denied run, nothing the gate draws lost, ride 91 as measured, no
-   uninspected phantom.
+1. Fix F1 to F4 and the nits: about 180k (40% of the critic, the calibration
+   memory): the slice-aware graph with its tests, the parity test, the
+   overlap test, the docs; then `npm test`, `eval:passage`, `eval:gate`,
+   and the critic's own reproductions as the acceptance test (its probe
+   refuses the capped flicker; M1 to M3 and M6 to M9 killed by `npm test`).
+   The round cap is reached: a second critic only if Julian asks (about 400k
+   by this one).
 2. A fresh `npm run backup` (the newest, 2026-11-28, predates rides 90 and
    91; `rebuild-model` cannot be undone), then `npm run verify-rebuild`, a
    rebuild in a rolled-back transaction, to see processSession's own result.
@@ -1212,7 +1249,8 @@ to delete, and so are `press-hold-plan`, `path-route`, `path-route-live`,
 `database-backup`, `backup-fixes-notes`, `notes-before-compact`,
 `supabase-rls`, `supabase-check-notes`, `pool-tls` and `pocket-ride-gaps`.
 **In flight: `passage-rule`** (the IN FLIGHT block at the top of NEXT):
-built and tested, not reviewed, not deployed. `pool-tls` is merged and
+built; the cold critic FAILED it (4 blocking findings, reproduced); not
+fixed, not deployed. `pool-tls` is merged and
 deployed (2026-11-28, `d22b39d`'s
 build, builtAt 2026-11-29T02:32:50.718Z UTC: the database connection
 encrypted and checked, step 5). Migration 004 is applied and `supabase-rls`
@@ -1247,9 +1285,10 @@ database is awake (a free project pauses after about a week idle).
   order: no ride since 2026-10-11, keeping the database warm helps only on a
   ride, and a paused database blanks the whole map. Also Supabase's
   "Enforce SSL" switch (step 5, about 10k);
-- the passage rule (the IN FLIGHT block at the top of NEXT): built and
-  tested on `passage-rule`; next his OK for the cold critic (about 250k with
-  its fixes), then for the backup, `verify-rebuild`, the deploy and
+- the passage rule (the IN FLIGHT block at the top of NEXT): built on
+  `passage-rule`; the cold critic FAILED it (4 blocking findings,
+  reproduced); next his OK for the fixes (about 180k, no second critic
+  unless he asks), then for the backup, `verify-rebuild`, the deploy and
   `rebuild-model`;
 - the elevation readout beside the scrub dot: Julian chose (2026-11-01) the
   height alone in a label beside the dot, the card unchanged, solo with one
