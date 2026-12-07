@@ -38,6 +38,29 @@ ground (`EXPECTED_REAL`), 5 next door, 1 phantom (`KNOWN_TURNS`: Costilla
 fail. A same-piece ban added mid-build removed Chamberlain's real line; it was
 reverted, and `EXPECTED_REAL` now guards that line.
 
+**Where it stopped, 2026-12-06: checkpoint 1.** About 160k spent of the 470k
+estimate (build 150k, critic and its fixes 270k, production steps 70k; the
+300k first quoted to Julian left out the critic, and the triage said so).
+Julian has not yet said whether to run the critic: ask, or act on "review it".
+
+**Before runs**, 2026-12-07 02:59 UTC by Railway's clock, production on
+builtAt 2026-11-29T02:32:50.718Z with `/health` showing 4 verified
+connections: `GET /segments` with the Colorado Springs box
+(`?minLon=-104.90&minLat=38.78&maxLon=-104.78&maxLat=38.88`) answered 200,
+535 segments, 614,592 bytes, sha256 88560e00664b6a98, saved as
+`passage-rule/segments-before-rebuild.json`. Costilla #29808 is not in it;
+after the rebuild it must be, drawn forward. Weber #10248 and Nevada #21993
+are already drawn by other rides. `eval:passage` PASS on `b020810`
+(`eval-passage-final.out`).
+
+**The critic's brief:** `passage-rule/critique/rubric.md`, frozen before any
+critic ran: seven must-holds (only adds; no invented ground; ride 91 as
+measured with `EXPECTED_REAL`; one rule in both callers; tests that can fail;
+safe on ride 89's 1,301 fixes; honest docs). Hand it the diff (`git diff
+origin/main b020810 -- backend/`), the rubric and session.md's "Ride 91",
+never this block's reasoning. Budget it at about 200k (the
+budget-calibration memory).
+
 **Next, in order, each on Julian's word:**
 1. The cold critic (medium: one round; about 200k, plus fixes of about 40% of
    it), attacker brief; its rubric is the measurement's own criteria: no
@@ -1174,7 +1197,7 @@ fix), saved selections, a climb finder.
 
 - **The same-way class.** Unexplained. NEXT item 4.
 
-## STATE, 2026-11-28
+## STATE, 2026-12-06
 
 `main` is the base, and every task branch is merged into it. The ten from
 2026-10-10/11 were deleted on 2026-10-11, locally and on origin;
@@ -1187,8 +1210,10 @@ to delete, and so are `press-hold-plan`, `path-route`, `path-route-live`,
 `path-lag-fix`, `lag-trace-notes`, `lag-swap-notes`, `profile-scrub`,
 `next-steps-notes`, `install-profile-scrub`, `scrub-reach-inset`,
 `database-backup`, `backup-fixes-notes`, `notes-before-compact`,
-`supabase-rls`, `supabase-check-notes` and `pool-tls`.
-Nothing in flight: `pool-tls` is merged and deployed (2026-11-28, `d22b39d`'s
+`supabase-rls`, `supabase-check-notes`, `pool-tls` and `pocket-ride-gaps`.
+**In flight: `passage-rule`** (the IN FLIGHT block at the top of NEXT):
+built and tested, not reviewed, not deployed. `pool-tls` is merged and
+deployed (2026-11-28, `d22b39d`'s
 build, builtAt 2026-11-29T02:32:50.718Z UTC: the database connection
 encrypted and checked, step 5). Migration 004 is applied and `supabase-rls`
 merged (2026-11-22, step 5, "Parts (1) to (4) done").
