@@ -12,7 +12,7 @@ stale.
 
 ## NEXT, IN ORDER
 
-### IN FLIGHT, 2026-12-06: the passage rule, built, reviewed (critic FAIL) and fixed; NOT deployed
+### IN FLIGHT, 2026-12-06: the passage rule, built, reviewed (critic FAIL) and fixed; NOT deployed; an ORPHANED TRANSACTION on production (checkpoint 4)
 
 **Branch `passage-rule`**, pushed, unmerged: `b020810`. Julian asked for it
 ("build rule 1"). The design and the measurement behind it: "Ride 91", under
@@ -39,7 +39,32 @@ ground (`EXPECTED_REAL`), 5 next door, 1 phantom (`KNOWN_TURNS`: Costilla
 fail. A same-piece ban added mid-build removed Chamberlain's real line; it was
 reverted, and `EXPECTED_REAL` now guards that line.
 
-**Where it stopped, 2026-12-06: checkpoint 3, the review's findings fixed**
+**Where it stopped, 2026-12-08 03:00 UTC: checkpoint 4, the backup passed,
+the dry run died and left a transaction open.** Julian said yes to the
+backup and `verify-rebuild`. A quiet check first (no open session; the
+newest fix ride 91's, 2026-12-02). `npm run backup` PASS:
+`Documents/CyclingDataApp-backups/cyclingdataapp-2026-12-08T02-49-50Z.dump`,
+9.5MB, 137,257 rows, every ride through 91, restored into a throwaway
+database in 5.4s with every table the same. `npm run verify-rebuild` died
+after 20 of 51 rides, 4m28s in, with `Connection terminated unexpectedly`
+(cause not found; inside its transaction it fetches missing terrain heights
+from api.opentopodata.org, and one ride printed "only 0 usable DEM points").
+Production's counts equal the backup's: nothing was committed. But the
+pooler (Supavisor, session mode, port 5432) kept the server side of that
+connection: **pid 2277269, idle in transaction since 02:53:43 UTC, holding
+RowExclusiveLock on session_segment_matches, segment_coverage,
+segment_elevation_buckets, segment_pass_buckets and segment_dem_elevations**,
+and `idle_in_transaction_session_timeout` is 0, so nothing ends it. Until it
+goes, a ride ending (POST /sessions/:id/end) or `rebuild-model` would wait
+on its locks. It cannot commit: no client is left to send COMMIT. Asked
+Julian for the OK to end it with `select pg_terminate_backend(2277269)`,
+which rolls it back; check first that it is still that transaction
+(`passage-rule/production/orphan-check.mts 2277269` in the scratchpad).
+Before any re-run, both `verify-rebuild` and `rebuild-model` should set
+`idle_in_transaction_session_timeout` for their own session, so a dropped
+client cannot hold locks again, and the drop's cause wants looking at.
+
+**Checkpoint 3, 2026-12-06: the review's findings fixed**
 (Julian: "yes do the fixes"; no second critic, medium's cap is one round).
 Code commit `33857f0` on `passage-rule`, pushed, unmerged. Each finding
 and what closed it:
@@ -137,9 +162,11 @@ never this block's reasoning. Budget it at about 200k (the
 budget-calibration memory).
 
 **Next, in order, each on Julian's word:**
-1. A fresh `npm run backup` (the newest, 2026-11-28, predates rides 90 and
-   91; `rebuild-model` cannot be undone), then `npm run verify-rebuild`, a
-   rebuild in a rolled-back transaction, to see processSession's own result.
+1. End the orphaned transaction (checkpoint 4, on Julian's OK), give
+   `verify-rebuild` and `rebuild-model` an idle-in-transaction timeout,
+   then `npm run verify-rebuild` again, a rebuild in a rolled-back
+   transaction, to see processSession's own result. The backup is done
+   (2026-12-08, every ride through 91).
 2. Merge to `main` (`backend/**` deploys; poll `/health` alone until builtAt
    changes), then `npm run rebuild-model` from `main`, then `GET /segments`
    live and the lines at Costilla and Weber in the app. Expected after it:
@@ -176,9 +203,9 @@ only the row level security fix's migration, scripts and tests. **Since
 the server's database connection is encrypted and Supabase's certificate
 checked** (step 5).
 The database is backed up to this PC on demand (`npm run backup`, step 5); the
-newest backup, `cyclingdataapp-2026-11-28T19-04-02Z.dump` (taken from
-`pool-tls`, its pg_dump checking Supabase's certificate), holds every ride
-through ride 89; rides 90 and 91 (2026-12-01 and -02 UTC) came after it.
+newest backup, `cyclingdataapp-2026-12-08T02-49-50Z.dump` (taken from
+`passage-rule` before its dry run, restore-tested), holds every ride
+through ride 91.
 Since 2026-11-22 the eight tables have row level security on and nothing
 granted to Supabase's public API roles (step 5, "Parts (1) to (4) done").
 **Supabase paused the database on 2026-11-07** (free plan, a week idle): the
