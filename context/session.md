@@ -12,7 +12,7 @@ stale.
 
 ## NEXT, IN ORDER
 
-### IN FLIGHT, 2026-12-06: the passage rule, built, reviewed (critic FAIL) and fixed; NOT deployed; an ORPHANED TRANSACTION on production (checkpoint 4)
+### IN FLIGHT, 2026-12-06: the passage rule, built, reviewed (critic FAIL) and fixed; NOT deployed; backup and dry run done (checkpoint 5)
 
 **Branch `passage-rule`**, pushed, unmerged: `b020810`. Julian asked for it
 ("build rule 1"). The design and the measurement behind it: "Ride 91", under
@@ -39,8 +39,32 @@ ground (`EXPECTED_REAL`), 5 next door, 1 phantom (`KNOWN_TURNS`: Costilla
 fail. A same-piece ban added mid-build removed Chamberlain's real line; it was
 reverted, and `EXPECTED_REAL` now guards that line.
 
-**Where it stopped, 2026-12-08 03:00 UTC: checkpoint 4, the backup passed,
-the dry run died and left a transaction open.** Julian said yes to the
+**Where it stopped, 2026-12-08 03:45 UTC: checkpoint 5, the dry run
+PASSED; the deploy and the real rebuild wait on Julian's word.** Julian:
+"yes clear it". The orphan (pid 2277269) matched exactly and was ended
+(`pg_terminate_backend` true); the counts stayed the backup's and nothing
+was left idle in transaction (`production/end-orphan.out`). Then
+`693b46b`: `beginRebuild` (services/rebuildTransaction.ts) opens both
+rebuild scripts' transaction with `SET LOCAL
+idle_in_transaction_session_timeout = '2min'`, so a dropped connection ends
+itself. Gate tests (the statements in order, both scripts through it) and
+`npm run eval:rebuild-idle` on a throwaway PostgreSQL: the server ends an
+idle rebuild transaction 1.1s after a 1s limit and rolls it back, the same
+transaction without the limit stays open, the limit is gone after a
+committed rebuild; it fails without the limit and with a plain SET. npm test
+633/633. Then `npm run verify-rebuild` again, 7m06s, exactly as
+eval:passage predicted: lines 970 to 982, **0 lost, 12 gained, the same 12**
+(Costilla 29808 forward among them), segments drawn 761 to 769; buckets
+6,166 to 6,181 (15 added, 0 removed); heights p50 4mm, p90 14mm, p99 29mm,
+max 2.34m (single-reading buckets gaining a second ride, #113879 and #47437
+backward), ride 91's buckets +0.12m (its terrain anchor refit with its new
+runs). Rolled back and checked: the backup's counts, no open transaction,
+/health on builtAt 2026-11-29T02:32:50.718Z. The first run's drop (4m28s
+in) did not recur over 7 minutes; its cause is unknown. Evidence:
+`passage-rule/production/` in the scratchpad.
+
+**Checkpoint 4, 2026-12-08 03:00 UTC: the backup passed, the dry run died
+and left a transaction open.** Julian said yes to the
 backup and `verify-rebuild`. A quiet check first (no open session; the
 newest fix ride 91's, 2026-12-02). `npm run backup` PASS:
 `Documents/CyclingDataApp-backups/cyclingdataapp-2026-12-08T02-49-50Z.dump`,
@@ -162,14 +186,11 @@ never this block's reasoning. Budget it at about 200k (the
 budget-calibration memory).
 
 **Next, in order, each on Julian's word:**
-1. End the orphaned transaction (checkpoint 4, on Julian's OK), give
-   `verify-rebuild` and `rebuild-model` an idle-in-transaction timeout,
-   then `npm run verify-rebuild` again, a rebuild in a rolled-back
-   transaction, to see processSession's own result. The backup is done
-   (2026-12-08, every ride through 91).
-2. Merge to `main` (`backend/**` deploys; poll `/health` alone until builtAt
+1. Merge to `main` (`backend/**` deploys; poll `/health` alone until builtAt
    changes), then `npm run rebuild-model` from `main`, then `GET /segments`
-   live and the lines at Costilla and Weber in the app. Expected after it:
+   live and the lines at Costilla and Weber in the app. rebuild-model must
+   store 982 lines and 6,181 buckets, the dry run's, unless a ride lands
+   first. Expected after it:
    eval:coverage's stored-model control differs by the rule's lines too (it
    replays the gate alone; a printed warning, not a failure, already 975
    against 970 lines before the rule).
