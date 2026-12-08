@@ -12,7 +12,7 @@ stale.
 
 ## NEXT, IN ORDER
 
-### IN FLIGHT, 2026-12-06: the passage rule, built, reviewed (critic FAIL) and fixed; DEPLOYED 2026-12-08; `rebuild-model` NOT run (checkpoint 6)
+### LANDED 2026-12-08: the passage rule, deployed and the model rebuilt (in flight from 2026-12-06)
 
 **Branch `passage-rule`**, pushed, unmerged: `b020810`. Julian asked for it
 ("build rule 1"). The design and the measurement behind it: "Ride 91", under
@@ -39,8 +39,25 @@ ground (`EXPECTED_REAL`), 5 next door, 1 phantom (`KNOWN_TURNS`: Costilla
 fail. A same-piece ban added mid-build removed Chamberlain's real line; it was
 reverted, and `EXPECTED_REAL` now guards that line.
 
-**Where it stopped, 2026-12-08 03:22 UTC: checkpoint 6, merged and
-deployed; `rebuild-model` NOT run.** Julian: "yes merge it". `main`
+**Done, 2026-12-08 03:33 UTC: checkpoint 7, `rebuild-model` run, the model
+exactly as predicted.** Julian: "yes, run rebuild-model". A quiet check,
+then `npm run rebuild-model` from `main` (`d892aed`), 8m47s, exit 0: 2,657
+runs merged (2,633 plus the rule's 24), 6,181 buckets across 769 segments,
+0 implausible; ride 91 11 runs, 3 through a passage. Checked read-only
+(`production/rebuild-check.mts`): every bucket is the dry run's (largest
+height difference 0.000000m, reading counts identical), 982 lines with the
+12 gained, sessions and fixes untouched, no transaction left open; the full
+comparison is `production/rebuild-before-after.csv`, the progress log
+`production/progress.log`. Live: /health on builtAt
+2026-12-08T03:20:44.575Z; `GET /segments` for the Colorado Springs box went
+from 535 to 542 segments, 7 added and none gone: Costilla #29808 (forward,
+the 10m at its east end that ride 91's fixes covered, 22.4 to 32.6m of 33),
+Costilla #28611, North Nevada #17768 and #17771, North Wahsatch #18200, East
+Saint Vrain #17829, Midland Trail #13819. Weber #10248 and Nevada #21993
+were drawn before by other rides. Evidence: `passage-rule/production/` in
+the scratchpad.
+
+**Checkpoint 6, 2026-12-08 03:22 UTC: merged and deployed.** Julian: "yes merge it". `main`
 fast-forwarded to `06979c1` and pushed; the new build was live at 03:21:10
 by Railway's clock, builtAt 2026-12-08T03:20:44.575Z, `/health` with 4
 verified TLS connections. `GET /segments` for the Colorado Springs box is
@@ -200,7 +217,8 @@ origin/main b020810 -- backend/`), the rubric and session.md's "Ride 91",
 never this block's reasoning. Budget it at about 200k (the
 budget-calibration memory).
 
-**Next, in order, each on Julian's word:**
+**Next, in order, each on Julian's word:** all done 2026-12-08
+(checkpoints 6 and 7); kept as the record.
 1. `npm run rebuild-model` from `main` (merged and deployed: checkpoint 6;
    a quiet check first), then `GET /segments`
    live and the lines at Costilla and Weber in the app. rebuild-model must
@@ -1359,10 +1377,11 @@ to delete, and so are `press-hold-plan`, `path-route`, `path-route-live`,
 `path-lag-fix`, `lag-trace-notes`, `lag-swap-notes`, `profile-scrub`,
 `next-steps-notes`, `install-profile-scrub`, `scrub-reach-inset`,
 `database-backup`, `backup-fixes-notes`, `notes-before-compact`,
-`supabase-rls`, `supabase-check-notes`, `pool-tls` and `pocket-ride-gaps`.
-**In flight: `passage-rule`** (the IN FLIGHT block at the top of NEXT):
-built, reviewed (the cold critic failed it), fixed, merged and deployed
-2026-12-08 (`06979c1`); `rebuild-model` not yet run. `pool-tls` is merged and
+`supabase-rls`, `supabase-check-notes`, `pool-tls`, `pocket-ride-gaps` and
+`passage-rule`.
+**Nothing in flight.** `passage-rule` landed 2026-12-08 (the LANDED block
+at the top of NEXT): merged and deployed (`06979c1`), the model rebuilt
+(982 lines, 6,181 buckets). `pool-tls` is merged and
 deployed (2026-11-28, `d22b39d`'s
 build, builtAt 2026-11-29T02:32:50.718Z UTC: the database connection
 encrypted and checked, step 5). Migration 004 is applied and `supabase-rls`
@@ -1397,9 +1416,8 @@ database is awake (a free project pauses after about a week idle).
   order: no ride since 2026-10-11, keeping the database warm helps only on a
   ride, and a paused database blanks the whole map. Also Supabase's
   "Enforce SSL" switch (step 5, about 10k);
-- the passage rule (the IN FLIGHT block at the top of NEXT): merged and
-  deployed 2026-12-08; next his explicit word for `rebuild-model` (the
-  auto-mode permission check refused it on "yes merge it");
+- the passage rule landed 2026-12-08 (the LANDED block at the top of
+  NEXT): a look at Costilla and Weber in the app;
 - the elevation readout beside the scrub dot: Julian chose (2026-11-01) the
   height alone in a label beside the dot, the card unchanged, solo with one
   critic. Which height waits on his "B": our profile set once per selection
