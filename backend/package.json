@@ -35,6 +35,7 @@
     "eval:tangent": "tsx src/scripts/evalTangentWindow.ts",
     "eval:gate": "tsx src/scripts/evalTraversalGate.ts",
     "eval:passage": "tsx src/scripts/evalPassage.ts",
+    "eval:rebuild-idle": "tsx src/scripts/evalRebuildIdle.ts",
     "eval:heading": "tsx src/scripts/evalHeadingSource.ts",
     "eval:heading-lines": "tsx src/scripts/enumerateHeadingLines.ts",
     "eval:spikes": "tsx src/scripts/evalPositionFilter.ts",

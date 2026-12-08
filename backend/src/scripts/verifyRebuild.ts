@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { pool } from "../db/pool.js";
 import { processSession } from "../services/sessionProcessor.js";
+import { beginRebuild } from "../services/rebuildTransaction.js";
 import { isUsable, loadSessionVerdicts } from "../services/usableSessions.js";
 
 // What a rebuild would do to the stored heights, without doing it.
@@ -94,11 +95,10 @@ async function main(): Promise<void> {
 
   let after: Map<string, Bucket>;
   try {
-    await client.query("begin");
-    // Exactly what rebuildModel.ts does, in the same order.
-    await client.query("delete from session_segment_matches");
-    await client.query("delete from segment_coverage");
-    await client.query("delete from segment_elevation_buckets");
+    // Exactly what rebuildModel.ts does: the same opening (an idle limit, so a
+    // dropped connection cannot leave this transaction holding locks), then
+    // every ride in the same order.
+    await beginRebuild(client);
 
     let done = 0;
     for (const session of usable) {

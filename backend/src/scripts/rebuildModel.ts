@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { pool } from "../db/pool.js";
 import { processSession, type DiscardedRun } from "../services/sessionProcessor.js";
+import { beginRebuild } from "../services/rebuildTransaction.js";
 import {
   isUsable,
   loadSessionVerdicts,
@@ -48,12 +49,10 @@ let totalSpikes = 0;
 let totalSpeeds = 0;
 const allDiscards: Array<DiscardedRun & { sessionId: number }> = [];
 try {
-  await client.query("begin");
   // One transaction, so a failure part way through leaves the existing model
-  // untouched rather than a half-rebuilt one.
-  await client.query("delete from session_segment_matches");
-  await client.query("delete from segment_coverage");
-  await client.query("delete from segment_elevation_buckets");
+  // untouched rather than a half-rebuilt one; with an idle limit, so a dropped
+  // connection cannot leave it open holding the model's locks.
+  await beginRebuild(client);
 
   for (const session of usable) {
     const { matchedRuns, discardedRuns, passageRuns, demOffsetM, demPoints,

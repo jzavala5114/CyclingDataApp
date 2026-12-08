@@ -379,14 +379,29 @@ npm run eval:path       # eval: how a press-and-hold selection grows, on the sto
 npm run eval:backup     # eval: the backup and its restore test, against a stand-in for production
 npm run eval:security   # eval: whether Supabase's API roles can reach anything of ours (read-only)
 npm run eval:security-migration  # eval: migration 004 and its undo, against a stand-in
+npm run eval:rebuild-idle  # eval: a rebuild's transaction ends itself when left idle, on a throwaway server
 npm run eval:tls        # eval: whether the connections to Supabase are encrypted and checked (read-only)
 ```
 
 `npm test` runs Node's built-in test runner through tsx. It needs nothing but
 the source, so it is safe on any checkout. The first six evals,
-`eval:security` and `eval:tls` read the live database and write nothing; `eval:backup` and
-`eval:security-migration` reach no database but the stand-in each builds and
-deletes ("Backups", "Security").
+`eval:security` and `eval:tls` read the live database and write nothing;
+`eval:backup`, `eval:security-migration` and `eval:rebuild-idle` reach no
+database but the stand-in each builds and deletes ("Backups", "Security").
+
+`npm run eval:rebuild-idle` exists because, on 2026-12-08, `verify-rebuild`'s
+connection dropped 20 rides into its transaction and Supabase's pooler kept
+the server side open: idle in transaction, holding locks on every model
+table, with nothing to end it (the database's
+`idle_in_transaction_session_timeout` is 0), until it was terminated by hand.
+`rebuild-model` and `verify-rebuild` now open their transaction through
+`beginRebuild` (`src/services/rebuildTransaction.ts`), which sets that limit
+to two minutes for the transaction alone (`SET LOCAL`, so it never follows
+the connection to the pooler's next client). The eval opens such a
+transaction on a throwaway PostgreSQL with a 1 s limit and leaves it idle: it
+exits 1 unless the server ends it and rolls it back, the same transaction
+opened without the limit stays open (the control), and the limit is gone
+after a committed rebuild.
 
 `npm run eval:path` scores the fork rule of `GET /segments/path`
 leave-one-ride-out: at every fork a stored ride passed, does the rule pick
